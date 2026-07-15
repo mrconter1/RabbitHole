@@ -1,0 +1,63 @@
+package com.rabbithole.app.data.settings
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "settings")
+
+/** 0 = follow system, 1 = light, 2 = dark (default). */
+data class AppSettings(
+    val themeMode: Int = 2,
+    val uiTextScale: Float = 1f,
+    val articleTextScale: Float = 1f,
+    val articleLang: String = "en",
+    val uiLang: String = "en",
+    val homeLang: String = "en",
+    val avgWpm: Int = 220,
+    val debugMode: Boolean = false,
+)
+
+class SettingsRepository(private val context: Context) {
+
+    private object Keys {
+        val themeMode = intPreferencesKey("theme_mode")
+        val uiTextScale = floatPreferencesKey("ui_text_scale")
+        val articleTextScale = floatPreferencesKey("article_text_scale")
+        val articleLang = stringPreferencesKey("article_lang")
+        val uiLang = stringPreferencesKey("ui_lang")
+        val homeLang = stringPreferencesKey("home_lang")
+        val avgWpm = intPreferencesKey("avg_wpm")
+        val debugMode = booleanPreferencesKey("debug_mode")
+    }
+
+    val settings: Flow<AppSettings> = context.dataStore.data.map { p ->
+        AppSettings(
+            themeMode = p[Keys.themeMode] ?: 2,
+            uiTextScale = p[Keys.uiTextScale] ?: 1f,
+            articleTextScale = p[Keys.articleTextScale] ?: 1f,
+            articleLang = p[Keys.articleLang] ?: "en",
+            uiLang = p[Keys.uiLang] ?: "en",
+            homeLang = p[Keys.homeLang] ?: "en",
+            avgWpm = p[Keys.avgWpm] ?: 220,
+            debugMode = p[Keys.debugMode] ?: false,
+        )
+    }
+
+    suspend fun setThemeMode(v: Int) = context.dataStore.edit { it[Keys.themeMode] = v }
+    suspend fun setUiTextScale(v: Float) = context.dataStore.edit { it[Keys.uiTextScale] = v }
+    suspend fun setArticleTextScale(v: Float) = context.dataStore.edit { it[Keys.articleTextScale] = v }
+    suspend fun setArticleLang(v: String) = context.dataStore.edit { it[Keys.articleLang] = v }
+    suspend fun setUiLang(v: String) = context.dataStore.edit { it[Keys.uiLang] = v }
+    suspend fun setHomeLang(v: String) = context.dataStore.edit { it[Keys.homeLang] = v }
+    suspend fun setAvgWpm(v: Int) = context.dataStore.edit { it[Keys.avgWpm] = v }
+    suspend fun setDebugMode(v: Boolean) = context.dataStore.edit { it[Keys.debugMode] = v }
+}

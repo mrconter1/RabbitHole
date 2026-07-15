@@ -10,65 +10,65 @@ A Wikipedia reader that tracks what you've actually read and grows your knowledg
 - [ ] Pick a reusable developer/publisher name (no "Wiki"/"Wikipedia" - affiliation risk)
 
 ## Phase 1 - Foundation
-- [ ] Name: **Rabbithole** (verify Play Store name availability + domain before building branding)
-- [ ] Stack: **Kotlin + Jetpack Compose** (native Android); WebView + JS bridge for article rendering; Room/SQLite for local data
-- [ ] Set up project, repo, CI
-- [ ] Wikipedia REST API integration (fetch article, search, featured content)
-- [ ] Basic app shell: navigation, theming, **dark mode default**
+- [x] Name: **Rabbithole** (verify Play Store name availability + domain before building branding)
+- [x] Stack: **Kotlin + Jetpack Compose** (native Android); WebView + JS bridge for article rendering; Room/SQLite for local data
+- [x] Set up project, repo, CI
+- [x] Wikipedia REST API integration (fetch article, search, featured content)
+- [x] Basic app shell: navigation, theming, **dark mode default**
 
 ## Phase 2 - Core Reader (Wikipedia UI)
 *Goal: a pleasant, complete Wikipedia reading app on its own.*
 
 **Home**
-- [ ] Home page: featured articles, last read articles
-- [ ] Wikipedia search from home
-- [ ] Language selector (top right)
+- [x] Home page: featured articles, last read articles
+- [x] Wikipedia search from home
+- [x] Language selector (top right)
 
 **Article view**
 
 *Top bar*
-- [ ] Back + forward buttons (page navigation, history stack)
-- [ ] Global Wikipedia search
+- [x] Back + forward buttons (page navigation, history stack)
+- [x] Global Wikipedia search
 
 *Article content*
-- [ ] Render article text
-- [ ] Show images in articles
-- [ ] Tap image -> fullscreen with pinch zoom
-- [ ] Clickable links -> preview popup -> option to navigate
+- [x] Render article text
+- [x] Show images in articles
+- [x] Tap image -> fullscreen with pinch zoom
+- [x] Clickable links -> preview popup -> option to navigate
 
 *Bottom bar*
-- [ ] "Search Article" button -> in-article search
-- [ ] "Contents" button (sv: "Innehall") -> section list / table of contents
+- [x] "Search Article" button -> in-article search
+- [x] "Contents" button (sv: "Innehall") -> section list / table of contents
 
 **Settings**
-- [ ] Text size (UI + article)
-- [ ] Default article language, UI language, home page language
-- [ ] Theme toggle (dark remains default)
+- [x] Text size (UI + article)
+- [x] Default article language, UI language, home page language
+- [x] Theme toggle (dark remains default)
 
 ## Phase 3 - Read Tracking
 *Goal: know what's actually been read, not just opened.*
 
-- [ ] Time-based read progress: screen-on time in article / estimated read time (word count / avg WPM) - uncapped, >100% = re-reads / deep study
-- [ ] Pause the clock when screen is off / app backgrounded
-- [ ] Reading sessions: log start/end, article, time engaged
-- [ ] Debug settings menu: show raw numbers per article (time, estimate, progress %)
+- [x] Time-based read progress: screen-on time in article / estimated read time (word count / avg WPM) - uncapped, >100% = re-reads / deep study
+- [x] Pause the clock when screen is off / app backgrounded
+- [x] Reading sessions: log start/end, article, time engaged
+- [x] Debug settings menu: show raw numbers per article (time, estimate, progress %)
 
 ## Phase 4 - Graph
 *Goal: the signature feature - your exploration becomes a map.*
 
-- [ ] Article read -> node appears on graph
-- [ ] Node visual: circle filled with the article's lead image, title centered on top with a semi-transparent backing so text stays legible over any image
-- [ ] Node size proportional to engaged time relative to estimated read time
-- [ ] Navigating via a link creates a new connected node (edges = your path)
-- [ ] Pan + zoom
-- [ ] Tap node -> article stats + reading sessions for that article
-- [ ] Graph persistence + performance with many nodes
+- [x] Article read -> node appears on graph
+- [x] Node visual: circle filled with the article's lead image, title centered on top with a semi-transparent backing so text stays legible over any image
+- [x] Node size proportional to engaged time relative to estimated read time
+- [x] Navigating via a link creates a new connected node (edges = your path)
+- [x] Pan + zoom
+- [x] Tap node -> article stats + reading sessions for that article
+- [x] Graph persistence + performance with many nodes
 
 ## Phase 5 - Statistics
-- [ ] Stats page: total minutes read
-- [ ] Equivalent book pages read
-- [ ] Equivalent books read
-- [ ] (Nice-to-have: streaks, per-week chart)
+- [x] Stats page: total minutes read
+- [x] Equivalent book pages read
+- [x] Equivalent books read
+- [x] (Nice-to-have: streaks, per-week chart)
 
 ## Phase 6 - Release
 - [ ] Free app - no payments/tax/banking setup needed

@@ -1,0 +1,60 @@
+package com.rabbithole.app.di
+
+import android.content.Context
+import com.rabbithole.app.data.ReadingRepository
+import com.rabbithole.app.data.local.RabbitDatabase
+import com.rabbithole.app.data.remote.WikipediaRepository
+import com.rabbithole.app.data.remote.WikipediaService
+import com.rabbithole.app.data.settings.SettingsRepository
+import com.squareup.moshi.Moshi
+import okhttp3.OkHttpClient
+import okhttp3.logging.HttpLoggingInterceptor
+import retrofit2.Retrofit
+import retrofit2.converter.moshi.MoshiConverterFactory
+import retrofit2.converter.scalars.ScalarsConverterFactory
+import java.util.concurrent.TimeUnit
+
+/**
+ * Manual dependency container. Constructed once by [com.rabbithole.app.RabbitholeApp]
+ * and exposed to ViewModels via a factory.
+ */
+class AppContainer(context: Context) {
+
+    private val userAgent =
+        "Rabbithole/0.1 (https://github.com/rabbithole-app; on-device Wikipedia reader)"
+
+    private val okHttp: OkHttpClient = OkHttpClient.Builder()
+        .addInterceptor { chain ->
+            val req = chain.request().newBuilder()
+                .header("User-Agent", userAgent)
+                .header("Accept", "application/json, text/html")
+                .build()
+            chain.proceed(req)
+        }
+        .addInterceptor(HttpLoggingInterceptor().apply {
+            level = HttpLoggingInterceptor.Level.BASIC
+        })
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .build()
+
+    private val moshi: Moshi = Moshi.Builder().build()
+
+    private val retrofit: Retrofit = Retrofit.Builder()
+        .baseUrl("https://en.wikipedia.org/")
+        .client(okHttp)
+        .addConverterFactory(ScalarsConverterFactory.create())
+        .addConverterFactory(MoshiConverterFactory.create(moshi))
+        .build()
+
+    private val service: WikipediaService = retrofit.create(WikipediaService::class.java)
+
+    val wikiRepository: WikipediaRepository = WikipediaRepository(service)
+
+    private val db: RabbitDatabase = RabbitDatabase.get(context)
+
+    val readingRepository: ReadingRepository =
+        ReadingRepository(db.articleDao(), db.sessionDao(), db.graphDao())
+
+    val settingsRepository: SettingsRepository = SettingsRepository(context)
+}

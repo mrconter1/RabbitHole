@@ -1,0 +1,31 @@
+package com.rabbithole.app.data.remote
+
+import com.rabbithole.app.data.remote.model.FeaturedFeedDto
+import com.rabbithole.app.data.remote.model.SearchResponseDto
+import com.rabbithole.app.data.remote.model.SummaryDto
+import retrofit2.http.GET
+import retrofit2.http.Query
+import retrofit2.http.Url
+
+/**
+ * Wikimedia REST + Action API. Base URLs vary by language, so absolute [Url]s are built
+ * in [WikipediaRepository] and passed through here.
+ */
+interface WikipediaService {
+
+    @GET
+    suspend fun summary(@Url url: String): SummaryDto
+
+    @GET
+    suspend fun featured(@Url url: String): FeaturedFeedDto
+
+    @GET
+    suspend fun articleHtml(@Url url: String): String
+
+    @GET
+    suspend fun search(
+        @Url url: String,
+        @Query("srsearch") query: String,
+        @Query("srlimit") limit: Int,
+    ): SearchResponseDto
+}

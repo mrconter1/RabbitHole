@@ -1,0 +1,104 @@
+package com.rabbithole.app.feature.stats
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.background
+import androidx.compose.material3.Card
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.rabbithole.app.di.containerFactory
+import com.rabbithole.app.di.rememberContainer
+
+@Composable
+fun StatsScreen() {
+    val container = rememberContainer()
+    val vm: StatsViewModel = viewModel(
+        factory = containerFactory(container) { StatsViewModel(it.readingRepository, it.settingsRepository) },
+    )
+    val s by vm.ui.collectAsStateWithLifecycle()
+
+    Column(
+        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 32.dp),
+    ) {
+        Text("Your reading", style = MaterialTheme.typography.headlineLarge, modifier = Modifier.padding(16.dp))
+
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), Arrangement.spacedBy(12.dp)) {
+            StatCard("Minutes read", String.format("%.0f", s.totalMinutes), Modifier.weight(1f))
+            StatCard("Articles", s.articleCount.toString(), Modifier.weight(1f))
+        }
+        Row(Modifier.fillMaxWidth().padding(12.dp), Arrangement.spacedBy(12.dp)) {
+            StatCard("Book pages", s.bookPages.toString(), Modifier.weight(1f))
+            StatCard("Books", String.format("%.2f", s.books), Modifier.weight(1f))
+        }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), Arrangement.spacedBy(12.dp)) {
+            StatCard("Day streak", s.streakDays.toString(), Modifier.weight(1f))
+            StatCard("Words read", s.wordsRead.toString(), Modifier.weight(1f))
+        }
+
+        Text("This week", style = MaterialTheme.typography.titleLarge,
+            modifier = Modifier.padding(start = 16.dp, top = 24.dp, bottom = 8.dp))
+        WeeklyChart(s)
+    }
+}
+
+@Composable
+private fun StatCard(label: String, value: String, modifier: Modifier = Modifier) {
+    Card(modifier) {
+        Column(Modifier.padding(16.dp)) {
+            Text(value, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary)
+            Text(label, style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun WeeklyChart(s: StatsUi) {
+    val max = (s.weekly.maxOfOrNull { it.minutes } ?: 0.0).coerceAtLeast(1.0)
+    Row(
+        Modifier.fillMaxWidth().height(160.dp).padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.Bottom,
+    ) {
+        s.weekly.forEach { day ->
+            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    if (day.minutes >= 1) String.format("%.0f", day.minutes) else "",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                val frac = (day.minutes / max).toFloat().coerceIn(0.02f, 1f)
+                Box(
+                    Modifier
+                        .padding(top = 4.dp)
+                        .fillMaxWidth()
+                        .height((110 * frac).dp)
+                        .clip(RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp))
+                        .background(MaterialTheme.colorScheme.primary),
+                )
+                Text(day.label, style = MaterialTheme.typography.labelMedium,
+                    modifier = Modifier.padding(top = 4.dp))
+            }
+        }
+    }
+}

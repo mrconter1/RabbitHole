@@ -1,0 +1,25 @@
+package com.rabbithole.app.feature.settings
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.rabbithole.app.data.settings.AppSettings
+import com.rabbithole.app.data.settings.SettingsRepository
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+class SettingsViewModel(private val repo: SettingsRepository) : ViewModel() {
+
+    val settings: StateFlow<AppSettings> =
+        repo.settings.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AppSettings())
+
+    fun setThemeMode(v: Int) = viewModelScope.launch { repo.setThemeMode(v) }
+    fun setUiTextScale(v: Float) = viewModelScope.launch { repo.setUiTextScale(v) }
+    fun setArticleTextScale(v: Float) = viewModelScope.launch { repo.setArticleTextScale(v) }
+    fun setArticleLang(v: String) = viewModelScope.launch { repo.setArticleLang(v) }
+    fun setUiLang(v: String) = viewModelScope.launch { repo.setUiLang(v) }
+    fun setHomeLang(v: String) = viewModelScope.launch { repo.setHomeLang(v) }
+    fun setAvgWpm(v: Int) = viewModelScope.launch { repo.setAvgWpm(v) }
+    fun setDebugMode(v: Boolean) = viewModelScope.launch { repo.setDebugMode(v) }
+}

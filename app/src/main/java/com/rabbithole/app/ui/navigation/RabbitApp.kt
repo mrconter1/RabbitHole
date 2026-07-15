@@ -1,0 +1,143 @@
+package com.rabbithole.app.ui.navigation
+
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.BarChart
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.Icon
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import com.rabbithole.app.feature.article.ArticleScreen
+import com.rabbithole.app.feature.detail.ArticleDetailScreen
+import com.rabbithole.app.feature.graph.GraphScreen
+import com.rabbithole.app.feature.home.HomeScreen
+import com.rabbithole.app.feature.settings.SettingsScreen
+import com.rabbithole.app.feature.stats.StatsScreen
+
+@Composable
+fun RabbitApp() {
+    val navController = rememberNavController()
+    val history = rememberBrowseHistory()
+    val backStack by navController.currentBackStackEntryAsState()
+    val currentRoute = backStack?.destination?.route
+
+    val showBottomBar = currentRoute in TopLevel.entries.map { it.route }
+
+    Scaffold(
+        bottomBar = {
+            if (showBottomBar) {
+                NavigationBar {
+                    TopLevel.entries.forEach { dest ->
+                        NavigationBarItem(
+                            selected = currentRoute == dest.route,
+                            onClick = {
+                                navController.navigate(dest.route) {
+                                    popUpTo(Routes.HOME) { saveState = true }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
+                            },
+                            icon = { Icon(iconFor(dest), contentDescription = dest.label) },
+                            label = { Text(dest.label) },
+                        )
+                    }
+                }
+            }
+        },
+    ) { padding ->
+        NavHost(
+            navController = navController,
+            startDestination = Routes.HOME,
+            modifier = Modifier.fillMaxSize().padding(padding),
+        ) {
+            composable(Routes.HOME) {
+                HomeScreen(
+                    onOpenArticle = { lang, title ->
+                        history.onForwardNavigation()
+                        navController.navigate(Routes.article(lang, title, null))
+                    },
+                    onPickLanguage = {
+                        navController.navigate(Routes.SETTINGS) { launchSingleTop = true }
+                    },
+                )
+            }
+            composable(Routes.GRAPH) {
+                GraphScreen(onOpenDetail = { id -> navController.navigate(Routes.detail(id)) })
+            }
+            composable(Routes.STATS) { StatsScreen() }
+            composable(Routes.SETTINGS) { SettingsScreen() }
+
+            composable(
+                route = Routes.ARTICLE,
+                arguments = listOf(
+                    navArgument("lang") { type = NavType.StringType },
+                    navArgument("title") { type = NavType.StringType },
+                    navArgument("from") {
+                        type = NavType.StringType; nullable = true; defaultValue = null
+                    },
+                ),
+            ) { entry ->
+                val lang = entry.arguments?.getString("lang") ?: "en"
+                val title = entry.arguments?.getString("title") ?: return@composable
+                val from = entry.arguments?.getString("from")
+                ArticleScreen(
+                    lang = lang,
+                    title = title,
+                    fromId = from,
+                    onNavigateToArticle = { l, t, f ->
+                        history.onForwardNavigation()
+                        navController.navigate(Routes.article(l, t, f))
+                    },
+                    onBack = {
+                        history.pushOnBack(ForwardEntry(lang, title, from))
+                        navController.popBackStack()
+                    },
+                    onForward = {
+                        history.popForward()?.let {
+                            navController.navigate(Routes.article(it.lang, it.title, it.fromId))
+                        }
+                    },
+                    canForward = history.canForward,
+                )
+            }
+
+            composable(
+                route = Routes.ARTICLE_DETAIL,
+                arguments = listOf(navArgument("articleId") { type = NavType.StringType }),
+            ) { entry ->
+                val id = entry.arguments?.getString("articleId") ?: return@composable
+                ArticleDetailScreen(
+                    articleId = id,
+                    onBack = { navController.popBackStack() },
+                    onOpenArticle = { lang, title ->
+                        history.onForwardNavigation()
+                        navController.navigate(Routes.article(lang, title, null))
+                    },
+                )
+            }
+        }
+    }
+}
+
+private fun iconFor(dest: TopLevel): ImageVector = when (dest) {
+    TopLevel.Home -> Icons.Default.Home
+    TopLevel.Graph -> Icons.Default.Share
+    TopLevel.Stats -> Icons.Default.BarChart
+    TopLevel.Settings -> Icons.Default.Settings
+}
