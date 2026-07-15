@@ -47,19 +47,21 @@ class GraphViewModel(readingRepo: ReadingRepository) : ViewModel() {
 
         val n = articles.size
         val nodes = articles.mapIndexed { i, a ->
+            // Size by engaged time relative to estimated read time; wide, visible spread.
             val ratio = if (a.estimatedReadMs > 0)
-                (a.totalEngagedMs.toDouble() / a.estimatedReadMs).coerceIn(0.05, 3.0)
-            else 0.4
-            val radius = (26.0 + 44.0 * sqrt(ratio / 3.0)).toFloat()
+                (a.totalEngagedMs.toDouble() / a.estimatedReadMs).coerceIn(0.0, 2.0)
+            else 0.0
+            val radius = (34.0 + 58.0 * sqrt(ratio / 2.0)).toFloat() // ~34..92 world units
             // Deterministic seed on a circle so layout is stable across runs.
             val angle = (2.0 * Math.PI * i / n)
+            val seedR = 240.0 + n * 14.0
             GraphNode(
                 id = a.id,
                 title = a.displayTitle,
                 thumbnailUrl = a.thumbnailUrl,
                 radius = radius,
-                x = (Math.cos(angle) * (120 + n * 6)).toFloat(),
-                y = (Math.sin(angle) * (120 + n * 6)).toFloat(),
+                x = (Math.cos(angle) * seedR).toFloat(),
+                y = (Math.sin(angle) * seedR).toFloat(),
             )
         }
         simulate(nodes, validEdges)
@@ -71,23 +73,25 @@ class GraphViewModel(readingRepo: ReadingRepository) : ViewModel() {
         val n = nodes.size
         if (n < 2) return
         val index = nodes.withIndex().associate { it.value.id to it.index }
-        val area = (n * 9000.0)
-        val k = sqrt(area / n)
-        var temp = k * 2
-        val iterations = if (n > 200) 200 else 350
+        // Ideal spacing scales with node size so big nodes don't overlap.
+        val avgRadius = nodes.map { it.radius }.average()
+        val k = (avgRadius * 2.6) + 90.0
+        var temp = k * 2.5
+        val iterations = if (n > 200) 220 else 380
 
         val dx = DoubleArray(n)
         val dy = DoubleArray(n)
         repeat(iterations) {
             for (i in 0 until n) { dx[i] = 0.0; dy[i] = 0.0 }
-            // Repulsion
+            // Repulsion (kept clear of each node's radius so circles never overlap)
             for (i in 0 until n) {
                 for (j in i + 1 until n) {
                     var deltaX = (nodes[i].x - nodes[j].x).toDouble()
                     var deltaY = (nodes[i].y - nodes[j].y).toDouble()
                     var dist = sqrt(deltaX * deltaX + deltaY * deltaY)
                     if (dist < 0.01) { deltaX = (i - j).toDouble() * 0.1 + 0.1; deltaY = 0.1; dist = 0.2 }
-                    val force = (k * k) / dist
+                    val gap = (dist - nodes[i].radius - nodes[j].radius).coerceAtLeast(1.0)
+                    val force = (k * k) / gap
                     val fx = (deltaX / dist) * force
                     val fy = (deltaY / dist) * force
                     dx[i] += fx; dy[i] += fy

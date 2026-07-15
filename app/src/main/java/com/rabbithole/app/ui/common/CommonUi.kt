@@ -34,8 +34,3 @@ fun formatDuration(ms: Long): String {
         else -> "${s}s"
     }
 }
-
-fun formatMinutes(ms: Long): String {
-    val minutes = ms / 60000.0
-    return if (minutes >= 100) "${minutes.toInt()}" else String.format("%.1f", minutes)
-}

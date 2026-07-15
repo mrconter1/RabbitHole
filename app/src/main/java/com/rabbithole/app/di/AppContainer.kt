@@ -23,7 +23,7 @@ class AppContainer(context: Context) {
     private val userAgent =
         "Rabbithole/0.1 (https://github.com/rabbithole-app; on-device Wikipedia reader)"
 
-    private val okHttp: OkHttpClient = OkHttpClient.Builder()
+    val okHttp: OkHttpClient = OkHttpClient.Builder()
         .addInterceptor { chain ->
             val req = chain.request().newBuilder()
                 .header("User-Agent", userAgent)

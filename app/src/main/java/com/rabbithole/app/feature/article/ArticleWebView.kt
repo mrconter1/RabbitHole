@@ -63,6 +63,11 @@ fun ArticleWebView(
                 settings.domStorageEnabled = true
                 settings.loadWithOverviewMode = true
                 settings.textZoom = textScalePercent
+                settings.loadsImagesAutomatically = true
+                settings.blockNetworkImage = false
+                // Wikimedia serves images to browser UAs; keep the default browser UA
+                // and append a descriptive token so requests are never treated as a bot library.
+                settings.userAgentString = settings.userAgentString + " Rabbithole/0.1"
                 isVerticalScrollBarEnabled = true
 
                 addJavascriptInterface(object {
@@ -175,13 +180,13 @@ private fun buildStyledHtml(raw: String, dark: Boolean, @Suppress("UNUSED_PARAME
     val border = if (dark) "#232634" else "#E1E4EE"
     val style = """
         <style>
-        html,body{background:$bg;color:$fg;margin:0;padding:16px 16px 96px 16px;
+        html,body{background:$bg;color:$fg;margin:0;padding:12px 6px 96px 6px;
           font-family:-apple-system,Roboto,'Segoe UI',sans-serif;line-height:1.6;font-size:17px;
           -webkit-text-size-adjust:none;word-wrap:break-word;overflow-wrap:break-word;}
         a{color:$link;text-decoration:none;}
         h1,h2,h3{line-height:1.3;font-weight:600;}
         h2{border-bottom:1px solid $border;padding-bottom:4px;margin-top:28px;}
-        img{max-width:100%;height:auto;border-radius:6px;}
+        img{max-width:100%;height:auto;border-radius:6px;background:#000;}
         figure{margin:12px 0;}
         figcaption{color:$muted;font-size:14px;}
         table{max-width:100%;display:block;overflow-x:auto;border-collapse:collapse;font-size:14px;}
@@ -192,9 +197,15 @@ private fun buildStyledHtml(raw: String, dark: Boolean, @Suppress("UNUSED_PARAME
         </style>
     """.trimIndent()
 
-    return if (raw.contains("</head>", ignoreCase = true)) {
-        raw.replaceFirst(Regex("</head>", RegexOption.IGNORE_CASE), "$style</head>")
+    // Make protocol-relative Wikimedia asset URLs absolute https so images always resolve.
+    val absolute = raw
+        .replace("\"//upload.wikimedia.org", "\"https://upload.wikimedia.org")
+        .replace(" //upload.wikimedia.org", " https://upload.wikimedia.org")
+        .replace("\"//maps.wikimedia.org", "\"https://maps.wikimedia.org")
+
+    return if (absolute.contains("</head>", ignoreCase = true)) {
+        absolute.replaceFirst(Regex("</head>", RegexOption.IGNORE_CASE), "$style</head>")
     } else {
-        "<html><head><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">$style</head><body>$raw</body></html>"
+        "<html><head><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">$style</head><body>$absolute</body></html>"
     }
 }

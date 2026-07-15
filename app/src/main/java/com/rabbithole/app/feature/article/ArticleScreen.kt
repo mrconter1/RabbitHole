@@ -1,15 +1,23 @@
 package com.rabbithole.app.feature.article
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -26,25 +34,25 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -58,7 +66,6 @@ import com.rabbithole.app.di.containerFactory
 import com.rabbithole.app.di.rememberContainer
 import com.rabbithole.app.ui.common.SearchOverlay
 import com.rabbithole.app.ui.common.formatDuration
-import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -80,7 +87,6 @@ fun ArticleScreen(
     )
     val state by vm.state.collectAsStateWithLifecycle()
     val controller = rememberArticleWebViewController()
-    val scope = rememberCoroutineScope()
 
     var showContents by remember { mutableStateOf(false) }
     var showFind by remember { mutableStateOf(false) }
@@ -112,7 +118,7 @@ fun ArticleScreen(
                     Text(
                         state.content?.summary?.displayTitle ?: title,
                         maxLines = 1,
-                        style = androidx.compose.material3.MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleMedium,
                     )
                 },
                 navigationIcon = {
@@ -178,7 +184,7 @@ fun ArticleScreen(
                     onNext = { controller.findNext(true) },
                     onPrev = { controller.findNext(false) },
                     onClose = { showFind = false; findQuery = ""; controller.clearFind() },
-                    modifier = Modifier.align(Alignment.TopCenter),
+                    modifier = Modifier.align(Alignment.BottomCenter),
                 )
             }
 
@@ -193,45 +199,24 @@ fun ArticleScreen(
         }
     }
 
-    // Contents sheet
-    if (showContents) {
-        ModalBottomSheet(
-            onDismissRequest = { showContents = false },
-            sheetState = rememberModalBottomSheetState(),
-        ) {
-            Text(
-                "Contents",
-                style = androidx.compose.material3.MaterialTheme.typography.titleLarge,
-                modifier = Modifier.padding(16.dp),
-            )
-            LazyColumn(Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
-                items(state.sections) { section ->
-                    Text(
-                        section.title,
-                        style = androidx.compose.material3.MaterialTheme.typography.bodyLarge,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                controller.scrollToAnchor(section.anchor)
-                                showContents = false
-                            }
-                            .padding(
-                                start = if (section.level >= 3) 32.dp else 16.dp,
-                                end = 16.dp, top = 12.dp, bottom = 12.dp,
-                            ),
-                    )
-                }
-            }
-        }
-    }
+    // Contents panel sliding in from the right
+    ContentsPanel(
+        visible = showContents,
+        sections = state.sections,
+        onDismiss = { showContents = false },
+        onPick = { anchor ->
+            controller.scrollToAnchor(anchor)
+            showContents = false
+        },
+    )
 
     // Link preview
     val preview = state.preview
     if (preview != null || state.previewLoading) {
         Dialog(onDismissRequest = { vm.dismissPreview() }) {
             Surface(
-                shape = androidx.compose.material3.MaterialTheme.shapes.large,
-                color = androidx.compose.material3.MaterialTheme.colorScheme.surface,
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.surface,
             ) {
                 Column(Modifier.padding(20.dp)) {
                     if (state.previewLoading) {
@@ -242,18 +227,24 @@ fun ArticleScreen(
                         preview.thumbnailUrl?.let {
                             AsyncImage(
                                 model = it, contentDescription = null,
-                                modifier = Modifier.fillMaxWidth().size(160.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(180.dp)
+                                    .clip(MaterialTheme.shapes.medium)
+                                    .background(Color.Black),
+                                contentScale = ContentScale.Fit,
                             )
                         }
                         Text(preview.displayTitle, fontWeight = FontWeight.Bold,
-                            style = androidx.compose.material3.MaterialTheme.typography.titleLarge)
+                            modifier = Modifier.padding(top = 12.dp),
+                            style = MaterialTheme.typography.titleLarge)
                         preview.description?.let {
-                            Text(it, color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         preview.extract?.let {
                             Text(it, maxLines = 6,
                                 modifier = Modifier.padding(top = 8.dp),
-                                style = androidx.compose.material3.MaterialTheme.typography.bodyMedium)
+                                style = MaterialTheme.typography.bodyMedium)
                         }
                         Row(Modifier.fillMaxWidth().padding(top = 16.dp), Arrangement.End) {
                             TextButton(onClick = { vm.dismissPreview() }) { Text("Close") }
@@ -291,7 +282,7 @@ fun ArticleScreen(
 /** Article rendering follows the active Material scheme's background luminance. */
 @Composable
 private fun isDark(): Boolean {
-    val bg = androidx.compose.material3.MaterialTheme.colorScheme.background
+    val bg = MaterialTheme.colorScheme.background
     return (0.299 * bg.red + 0.587 * bg.green + 0.114 * bg.blue) < 0.5
 }
 
@@ -321,24 +312,78 @@ private fun FindBar(
 }
 
 @Composable
+private fun ContentsPanel(
+    visible: Boolean,
+    sections: List<Section>,
+    onDismiss: () -> Unit,
+    onPick: (anchor: String) -> Unit,
+) {
+    Box(Modifier.fillMaxSize()) {
+        AnimatedVisibility(visible, enter = fadeIn(), exit = fadeOut()) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(Color(0x99000000))
+                    .clickable(onClick = onDismiss),
+            )
+        }
+        AnimatedVisibility(
+            visible = visible,
+            modifier = Modifier.align(Alignment.CenterEnd),
+            enter = slideInHorizontally { it },
+            exit = slideOutHorizontally { it },
+        ) {
+            Surface(
+                modifier = Modifier.fillMaxHeight().width(300.dp),
+                tonalElevation = 4.dp,
+                color = MaterialTheme.colorScheme.surface,
+            ) {
+                Column(Modifier.fillMaxHeight()) {
+                    Text(
+                        "Contents",
+                        style = MaterialTheme.typography.titleLarge,
+                        modifier = Modifier.padding(16.dp),
+                    )
+                    LazyColumn(Modifier.fillMaxWidth()) {
+                        items(sections) { section ->
+                            Text(
+                                section.title,
+                                style = MaterialTheme.typography.bodyLarge,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onPick(section.anchor) }
+                                    .padding(
+                                        start = if (section.level >= 3) 32.dp else 16.dp,
+                                        end = 16.dp, top = 12.dp, bottom = 12.dp,
+                                    ),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun DebugOverlay(engagedMs: Long, estimateMs: Long, wordCount: Int, modifier: Modifier = Modifier) {
     val pct = if (estimateMs > 0) (engagedMs * 100.0 / estimateMs) else 0.0
     Surface(
         modifier = modifier,
         color = Color(0xCC000000),
-        shape = androidx.compose.material3.MaterialTheme.shapes.small,
+        shape = MaterialTheme.shapes.small,
     ) {
         Column(Modifier.padding(8.dp)) {
             Text("DEBUG", color = Color(0xFF8B98FF), fontWeight = FontWeight.Bold,
-                style = androidx.compose.material3.MaterialTheme.typography.labelMedium)
+                style = MaterialTheme.typography.labelMedium)
             Text("words: $wordCount", color = Color.White,
-                style = androidx.compose.material3.MaterialTheme.typography.labelMedium)
+                style = MaterialTheme.typography.labelMedium)
             Text("engaged: ${formatDuration(engagedMs)}", color = Color.White,
-                style = androidx.compose.material3.MaterialTheme.typography.labelMedium)
+                style = MaterialTheme.typography.labelMedium)
             Text("estimate: ${formatDuration(estimateMs)}", color = Color.White,
-                style = androidx.compose.material3.MaterialTheme.typography.labelMedium)
+                style = MaterialTheme.typography.labelMedium)
             Text("progress: ${"%.1f".format(pct)}%", color = Color.White,
-                style = androidx.compose.material3.MaterialTheme.typography.labelMedium)
+                style = MaterialTheme.typography.labelMedium)
         }
     }
 }

@@ -102,16 +102,18 @@ fun GraphScreen(onOpenDetail: (articleId: String) -> Unit) {
             val diameterDp = with(density) { (radiusPx * 2).toDp() }
             val leftDp = with(density) { (sx(node.x) - radiusPx).toDp() }
             val topDp = with(density) { (sy(node.y) - radiusPx).toDp() }
+            // Label scales with the node so it always fits inside, regardless of zoom.
+            val labelSize = with(density) { (radiusPx * 0.26f).toSp() }
 
             Box(
                 Modifier
                     .offset(x = leftDp, y = topDp)
                     .size(diameterDp)
                     .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .background(Color.Black)
                     .border(2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.6f), CircleShape)
                     .clickable { onOpenDetail(node.id) },
-                contentAlignment = Alignment.TopCenter,
+                contentAlignment = Alignment.Center,
             ) {
                 node.thumbnailUrl?.let {
                     AsyncImage(
@@ -121,21 +123,22 @@ fun GraphScreen(onOpenDetail: (articleId: String) -> Unit) {
                         contentScale = ContentScale.Crop,
                     )
                 }
-                // Title with a semi-transparent backing for legibility over any image.
+                // Title centered with a semi-transparent backing for legibility over any image.
                 Box(
                     Modifier
-                        .padding(top = 4.dp)
                         .clip(RoundedCornerShape(6.dp))
                         .background(Color(0xB3000000))
-                        .padding(horizontal = 4.dp, vertical = 1.dp),
+                        .padding(horizontal = 5.dp, vertical = 2.dp),
                 ) {
                     Text(
                         node.title,
                         color = Color.White,
-                        style = MaterialTheme.typography.labelMedium,
+                        fontSize = labelSize,
+                        lineHeight = labelSize * 1.15,
                         textAlign = TextAlign.Center,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 2.dp),
                     )
                 }
             }

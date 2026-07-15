@@ -1,5 +1,6 @@
 package com.rabbithole.app.ui.navigation
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -61,27 +62,33 @@ fun RabbitApp() {
             }
         },
     ) { padding ->
+        // Top-level screens sit inside the scaffold insets; the full-screen article/detail
+        // routes manage their own insets via their own top bars (avoids a double top gap).
         NavHost(
             navController = navController,
             startDestination = Routes.HOME,
-            modifier = Modifier.fillMaxSize().padding(padding),
+            modifier = Modifier.fillMaxSize(),
         ) {
             composable(Routes.HOME) {
-                HomeScreen(
-                    onOpenArticle = { lang, title ->
-                        history.onForwardNavigation()
-                        navController.navigate(Routes.article(lang, title, null))
-                    },
-                    onPickLanguage = {
-                        navController.navigate(Routes.SETTINGS) { launchSingleTop = true }
-                    },
-                )
+                Box(Modifier.padding(padding)) {
+                    HomeScreen(
+                        onOpenArticle = { lang, title ->
+                            history.onForwardNavigation()
+                            navController.navigate(Routes.article(lang, title, null))
+                        },
+                        onPickLanguage = {
+                            navController.navigate(Routes.SETTINGS) { launchSingleTop = true }
+                        },
+                    )
+                }
             }
             composable(Routes.GRAPH) {
-                GraphScreen(onOpenDetail = { id -> navController.navigate(Routes.detail(id)) })
+                Box(Modifier.padding(padding)) {
+                    GraphScreen(onOpenDetail = { id -> navController.navigate(Routes.detail(id)) })
+                }
             }
-            composable(Routes.STATS) { StatsScreen() }
-            composable(Routes.SETTINGS) { SettingsScreen() }
+            composable(Routes.STATS) { Box(Modifier.padding(padding)) { StatsScreen() } }
+            composable(Routes.SETTINGS) { Box(Modifier.padding(padding)) { SettingsScreen() } }
 
             composable(
                 route = Routes.ARTICLE,

@@ -1,7 +1,9 @@
 package com.rabbithole.app.feature.detail
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -27,7 +29,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -69,7 +74,7 @@ fun ArticleDetailScreen(
     )
     val article by vm.article.collectAsStateWithLifecycle()
     val sessions by vm.sessions.collectAsStateWithLifecycle()
-    val dateFmt = remember0()
+    val dateFmt = remember { SimpleDateFormat("d MMM yyyy, HH:mm", Locale.getDefault()) }
 
     Scaffold(
         topBar = {
@@ -85,7 +90,7 @@ fun ArticleDetailScreen(
     ) { padding ->
         val a = article
         if (a == null) {
-            Box(Modifier.fillMaxSize().padding(padding), androidx.compose.ui.Alignment.Center) {
+            Box(Modifier.fillMaxSize().padding(padding), Alignment.Center) {
                 CircularProgressIndicator()
             }
             return@Scaffold
@@ -93,6 +98,18 @@ fun ArticleDetailScreen(
         val progress = if (a.estimatedReadMs > 0) a.totalEngagedMs.toFloat() / a.estimatedReadMs else 0f
 
         LazyColumn(Modifier.fillMaxSize().padding(padding)) {
+            item {
+                a.thumbnailUrl?.let {
+                    AsyncImage(
+                        model = it, contentDescription = null,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(200.dp)
+                            .background(Color.Black),
+                        contentScale = ContentScale.Fit,
+                    )
+                }
+            }
             item {
                 Column(Modifier.padding(16.dp)) {
                     a.description?.let {
@@ -150,7 +167,3 @@ private fun StatLine(label: String, value: String) {
         Text(value, style = MaterialTheme.typography.titleMedium)
     }
 }
-
-@Composable
-private fun remember0(): SimpleDateFormat =
-    androidx.compose.runtime.remember { SimpleDateFormat("d MMM yyyy, HH:mm", Locale.getDefault()) }

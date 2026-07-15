@@ -14,6 +14,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -42,8 +43,8 @@ fun StatsScreen() {
         Text("Your reading", style = MaterialTheme.typography.headlineLarge, modifier = Modifier.padding(16.dp))
 
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), Arrangement.spacedBy(12.dp)) {
-            StatCard("Minutes read", String.format("%.0f", s.totalMinutes), Modifier.weight(1f))
-            StatCard("Articles", s.articleCount.toString(), Modifier.weight(1f))
+            StatCard("Minutes read", String.format("%.0f", s.totalMinutes), Modifier.weight(1f), highlight = true)
+            StatCard("Articles", s.articleCount.toString(), Modifier.weight(1f), highlight = true)
         }
         Row(Modifier.fillMaxWidth().padding(12.dp), Arrangement.spacedBy(12.dp)) {
             StatCard("Book pages", s.bookPages.toString(), Modifier.weight(1f))
@@ -61,8 +62,20 @@ fun StatsScreen() {
 }
 
 @Composable
-private fun StatCard(label: String, value: String, modifier: Modifier = Modifier) {
-    Card(modifier) {
+private fun StatCard(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+    highlight: Boolean = false,
+) {
+    Card(
+        modifier,
+        colors = if (highlight) {
+            CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
+        } else {
+            CardDefaults.cardColors()
+        },
+    ) {
         Column(Modifier.padding(16.dp)) {
             Text(value, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.primary)
