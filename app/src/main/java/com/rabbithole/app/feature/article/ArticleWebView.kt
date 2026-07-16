@@ -17,10 +17,23 @@ import org.json.JSONArray
 class ArticleWebViewController {
     internal var webView: WebView? = null
 
+    /** Reading position (0..1) to restore once the page finishes loading. */
+    var restoreProgress: Float = 0f
+
     fun scrollToAnchor(anchor: String) {
         val safe = anchor.replace("'", "\\'")
         webView?.evaluateJavascript(
             "(function(){var e=document.getElementById('$safe');if(e){e.scrollIntoView({behavior:'smooth'});}})();",
+            null,
+        )
+    }
+
+    /** Jump to a fraction (0..1) of the article's scrollable height (scrubbing). */
+    fun scrollToProgress(progress: Float) {
+        val p = progress.coerceIn(0f, 1f)
+        webView?.evaluateJavascript(
+            "(function(){var d=document.documentElement;" +
+                "window.scrollTo(0,(Math.max(d.scrollHeight,document.body.scrollHeight)-window.innerHeight)*$p);})();",
             null,
         )
     }
@@ -49,6 +62,7 @@ fun ArticleWebView(
     onLinkClick: (title: String) -> Unit,
     onImageClick: (src: String) -> Unit,
     onSections: (List<Section>) -> Unit,
+    onScroll: (progress: Float, thumbFraction: Float) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val styled = remember(html, dark, textScalePercent) {
@@ -68,7 +82,8 @@ fun ArticleWebView(
                 // Wikimedia serves images to browser UAs; keep the default browser UA
                 // and append a descriptive token so requests are never treated as a bot library.
                 settings.userAgentString = settings.userAgentString + " Rabbithole/0.1"
-                isVerticalScrollBarEnabled = true
+                // Replaced by our own floating scrollbar (see onScroll below).
+                isVerticalScrollBarEnabled = false
 
                 addJavascriptInterface(object {
                     @JavascriptInterface
@@ -81,6 +96,13 @@ fun ArticleWebView(
                     fun onImageClick(src: String) {
                         val full = normalizeUrl(src)
                         post { onImageClick(full) }
+                    }
+
+                    @JavascriptInterface
+                    fun onScroll(progress: String, thumb: String) {
+                        val p = progress.toFloatOrNull() ?: return
+                        val t = thumb.toFloatOrNull() ?: return
+                        post { onScroll(p, t) }
                     }
                 }, "RabbitBridge")
 
@@ -101,6 +123,15 @@ fun ArticleWebView(
 
                     override fun onPageFinished(view: WebView, url: String?) {
                         view.evaluateJavascript(INJECT_JS, null)
+                        // Restore the saved reading position (fraction of scroll height).
+                        val p = controller.restoreProgress
+                        if (p > 0.005f) {
+                            view.evaluateJavascript(
+                                "setTimeout(function(){var d=document.documentElement;" +
+                                    "window.scrollTo(0,(Math.max(d.scrollHeight,document.body.scrollHeight)-window.innerHeight)*$p);},80);",
+                                null,
+                            )
+                        }
                     }
                 }
                 controller.webView = this
@@ -158,6 +189,34 @@ private const val INJECT_JS = """
       if (t) out.push({anchor:id, title:t, level: h.tagName === 'H2' ? 2 : 3});
     }
     if (window.RabbitBridge) RabbitBridge.onSections(JSON.stringify(out));
+    // Collapse long infoboxes: keep the first rows, toggle the rest.
+    var KEEP = 7;
+    var boxes = document.querySelectorAll('table.infobox, table.sidebar');
+    for (var b = 0; b < boxes.length; b++) {
+      (function(box){
+        var rows = box.querySelectorAll('tr');
+        if (rows.length <= KEEP + 3) return;
+        var hidden = [];
+        for (var r = KEEP; r < rows.length; r++) {
+          rows[r].style.display = 'none';
+          hidden.push(rows[r]);
+        }
+        var btn = document.createElement('div');
+        btn.className = 'rh-infobox-toggle';
+        var moreLabel = 'Show ' + hidden.length + ' more rows';
+        btn.textContent = moreLabel;
+        var expanded = false;
+        btn.addEventListener('click', function(e){
+          e.preventDefault();
+          expanded = !expanded;
+          for (var h = 0; h < hidden.length; h++) {
+            hidden[h].style.display = expanded ? '' : 'none';
+          }
+          btn.textContent = expanded ? 'Show less' : moreLabel;
+        });
+        box.parentNode.insertBefore(btn, box.nextSibling);
+      })(boxes[b]);
+    }
     var imgs = document.querySelectorAll('img');
     for (var j=0;j<imgs.length;j++){
       (function(img){
@@ -168,31 +227,78 @@ private const val INJECT_JS = """
         });
       })(imgs[j]);
     }
+    // Report scroll position for the floating scrollbar.
+    function rhReportScroll(){
+      var doc = document.documentElement;
+      var scrollTop = window.scrollY || doc.scrollTop || 0;
+      var scrollHeight = Math.max(doc.scrollHeight, document.body.scrollHeight);
+      var clientHeight = window.innerHeight || doc.clientHeight;
+      var maxScroll = Math.max(scrollHeight - clientHeight, 1);
+      var progress = Math.min(Math.max(scrollTop / maxScroll, 0), 1);
+      var thumb = Math.min(Math.max(clientHeight / scrollHeight, 0.03), 1);
+      if (window.RabbitBridge) RabbitBridge.onScroll(progress.toFixed(4), thumb.toFixed(4));
+    }
+    window.addEventListener('scroll', rhReportScroll, {passive:true});
+    rhReportScroll();
   } catch(e) {}
 })();
 """
 
 private fun buildStyledHtml(raw: String, dark: Boolean, @Suppress("UNUSED_PARAMETER") textScalePercent: Int): String {
-    val bg = if (dark) "#0E0F13" else "#FFFFFF"
-    val fg = if (dark) "#E6E8F0" else "#15171E"
-    val muted = if (dark) "#A9AEC2" else "#565B6E"
-    val link = if (dark) "#8B98FF" else "#3B52E0"
-    val border = if (dark) "#232634" else "#E1E4EE"
+    val bg = if (dark) "#100F14" else "#FAF6F0"
+    val fg = if (dark) "#ECE7E1" else "#1E1A14"
+    val muted = if (dark) "#A69F94" else "#6A6258"
+    val link = if (dark) "#FFB35C" else "#A35B00"
+    val border = if (dark) "#2E2A38" else "#E0D8CB"
+    val surface = if (dark) "#17161D" else "#FFFFFF"
     val style = """
         <style>
         html,body{background:$bg;color:$fg;margin:0;padding:12px 6px 96px 6px;
           font-family:-apple-system,Roboto,'Segoe UI',sans-serif;line-height:1.6;font-size:17px;
           -webkit-text-size-adjust:none;word-wrap:break-word;overflow-wrap:break-word;}
-        a{color:$link;text-decoration:none;}
-        h1,h2,h3{line-height:1.3;font-weight:600;}
+        /* The article HTML pulls in Wikipedia's own real stylesheet (mediawiki skin CSS,
+           loaded over the network via a relative <link> that resolves against baseUrl).
+           Its class-scoped rules (e.g. heading colors for the light skin) outrank our
+           plain element selectors above on specificity alone, regardless of DOM order -
+           so headings/text rendered near-black on our dark background. Force it with
+           !important on every element so our theme always wins. */
+        body,body *{color:$fg !important;}
+        a,a *{color:$link !important;text-decoration:none;}
+        h1,h2,h3{line-height:1.3;font-weight:600;font-family:Georgia,'Noto Serif',serif;}
         h2{border-bottom:1px solid $border;padding-bottom:4px;margin-top:28px;}
         img{max-width:100%;height:auto;border-radius:6px;background:#000;}
+        /* SVG-derived images (icons, diagrams, math) are dark line art drawn for a
+           light page; on black they disappear. Give them warm paper instead. */
+        img[src*=".svg"],.mwe-math-element img,img.mwe-math-fallback-image-inline{
+          background:#ECE7E1 !important;padding:3px;border-radius:4px;}
         figure{margin:12px 0;}
         figcaption{color:$muted;font-size:14px;}
         table{max-width:100%;display:block;overflow-x:auto;border-collapse:collapse;font-size:14px;}
         td,th{border:1px solid $border;padding:4px 8px;}
         sup,.mw-editsection,.noprint,.navbox,.metadata,.mbox-image,style{display:none !important;}
         .infobox{max-width:100%;font-size:14px;}
+        /* Wikipedia ships light inline backgrounds on infoboxes/tables; force theme colors.
+           !important is required to beat inline style attributes. */
+        table,table th,table td,table tr,table caption,
+        .infobox,.infobox *,.sidebar,.sidebar *,.wikitable,.wikitable *,
+        .toccolours,.toccolours *,.thumbinner,.hatnote,.ambox,.ambox *{
+          background:$surface !important;color:$fg !important;border-color:$border !important;}
+        table a,.infobox a,.sidebar a,.wikitable a{color:$link !important;}
+        .infobox img,table img{background:#000 !important;}
+        .rh-infobox-toggle{color:$link !important;background:$surface !important;
+          text-align:center;padding:10px 8px;font-size:14px;font-weight:600;
+          border:1px solid $border;border-top:none;border-radius:0 0 10px 10px;
+          margin-bottom:16px;cursor:pointer;-webkit-user-select:none;user-select:none;}
+        /* Image/figure containers and caption boxes also ship light backgrounds. */
+        figure,figcaption,.thumb,.thumbinner,.thumbcaption,.gallery,.gallerybox,
+        .gallerytext,.tmulti,.multiimageinner,.trow,.tsingle,.theader,.thumbimage,
+        .side-box,.side-box-text,.quotebox,.templatequote{
+          background:$surface !important;color:$fg !important;border-color:$border !important;}
+        figcaption,.thumbcaption,.gallerytext{color:$muted !important;}
+        /* Re-assert image backgrounds AFTER the container overrides above. */
+        img{background:#000 !important;}
+        img[src*=".svg"],.mwe-math-element img,img.mwe-math-fallback-image-inline{
+          background:#ECE7E1 !important;}
         blockquote{border-left:3px solid $border;margin:12px 0;padding-left:12px;color:$muted;}
         </style>
     """.trimIndent()

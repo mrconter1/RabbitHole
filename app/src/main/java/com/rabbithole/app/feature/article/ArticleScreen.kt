@@ -1,33 +1,42 @@
 package com.rabbithole.app.feature.article
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.automirrored.filled.List
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.PauseCircle
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.automirrored.rounded.Toc
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -45,27 +54,37 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import coil.compose.AsyncImage
+import androidx.compose.ui.unit.sp
 import com.rabbithole.app.di.containerFactory
 import com.rabbithole.app.di.rememberContainer
+import com.rabbithole.app.ui.common.ArticleThumb
+import com.rabbithole.app.ui.common.FloatingScrollbar
 import com.rabbithole.app.ui.common.SearchOverlay
 import com.rabbithole.app.ui.common.formatDuration
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -76,6 +95,7 @@ fun ArticleScreen(
     onNavigateToArticle: (lang: String, title: String, fromId: String?) -> Unit,
     onBack: () -> Unit,
     onForward: () -> Unit,
+    onHome: () -> Unit,
     canForward: Boolean,
 ) {
     val container = rememberContainer()
@@ -93,6 +113,11 @@ fun ArticleScreen(
     var showSearch by remember { mutableStateOf(false) }
     var fullscreenImage by remember { mutableStateOf<String?>(null) }
     var findQuery by remember { mutableStateOf("") }
+    var scrollProgress by remember { mutableFloatStateOf(0f) }
+    var scrollThumb by remember { mutableFloatStateOf(1f) }
+    var scrollTick by remember { mutableIntStateOf(0) }
+    var activityTick by remember { mutableIntStateOf(0) }
+    var idlePaused by remember { mutableStateOf(false) }
 
     // Drive read tracking from this screen's lifecycle (pauses on background / screen off).
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -111,6 +136,21 @@ fun ArticleScreen(
         }
     }
 
+    // Hand the saved reading position to the WebView so it restores on page load.
+    LaunchedEffect(state.restoredScrollProgress) {
+        controller.restoreProgress = state.restoredScrollProgress
+    }
+
+    // Also pause the clock after 30s with no touch/scroll, so leaving the article open
+    // and unattended doesn't keep racking up engaged time. Any activity resumes it.
+    LaunchedEffect(activityTick) {
+        vm.onScreenResumed()
+        idlePaused = false
+        delay(30_000)
+        vm.onScreenPaused()
+        idlePaused = true
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -118,43 +158,51 @@ fun ArticleScreen(
                     Text(
                         state.content?.summary?.displayTitle ?: title,
                         maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                         style = MaterialTheme.typography.titleMedium,
                     )
                 },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    Row {
+                        IconButton(onClick = onBack) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                        }
+                        IconButton(onClick = onForward, enabled = canForward) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = "Forward")
+                        }
                     }
                 },
                 actions = {
-                    IconButton(onClick = onForward, enabled = canForward) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Forward")
+                    IconButton(onClick = onHome) {
+                        Icon(Icons.Rounded.Home, contentDescription = "Home")
                     }
                     IconButton(onClick = { showSearch = true }) {
-                        Icon(Icons.Default.Search, contentDescription = "Search Wikipedia")
+                        Icon(Icons.Rounded.Search, contentDescription = "Search Wikipedia")
                     }
                 },
             )
         },
-        bottomBar = {
-            Surface(tonalElevation = 3.dp) {
-                Row(
-                    Modifier.fillMaxWidth().padding(8.dp),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                ) {
-                    TextButton(onClick = { showFind = true }) {
-                        Icon(Icons.Default.Search, contentDescription = null, Modifier.size(18.dp))
-                        Text("  Search Article")
-                    }
-                    TextButton(onClick = { showContents = true }, enabled = state.sections.isNotEmpty()) {
-                        Icon(Icons.AutoMirrored.Filled.List, contentDescription = null, Modifier.size(18.dp))
-                        Text("  Contents")
-                    }
-                }
-            }
-        },
     ) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding)) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .padding(padding)
+                // Observe touches without consuming them, purely to reset the idle timer;
+                // the WebView and buttons underneath still handle the events normally.
+                .pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            if (event.changes.any { it.pressed }) activityTick++
+                        }
+                    }
+                },
+        ) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .then(if (idlePaused) Modifier.blur(14.dp) else Modifier),
+        ) {
             val content = state.content
             when {
                 state.loading -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
@@ -173,8 +221,47 @@ fun ArticleScreen(
                     onLinkClick = { linkTitle -> vm.requestPreview(linkTitle) },
                     onImageClick = { src -> fullscreenImage = src },
                     onSections = { vm.onSectionsParsed(it) },
+                    onScroll = { p, t ->
+                        scrollProgress = p; scrollThumb = t; scrollTick++; activityTick++
+                        vm.onScrollChanged(p)
+                    },
                     modifier = Modifier.fillMaxSize(),
                 )
+            }
+
+            if (state.content != null) {
+                FloatingScrollbar(
+                    progress = scrollProgress,
+                    thumbFraction = scrollThumb,
+                    activityTick = scrollTick,
+                    modifier = Modifier.align(Alignment.TopEnd).fillMaxHeight().padding(vertical = 8.dp),
+                    onDrag = { p -> controller.scrollToProgress(p) },
+                )
+            }
+
+            // Floating action pill: find-in-article + contents.
+            if (!showFind && !state.loading) {
+                Surface(
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 18.dp),
+                    shape = MaterialTheme.shapes.extraLarge,
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    shadowElevation = 8.dp,
+                ) {
+                    Row(
+                        Modifier.padding(horizontal = 10.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        IconButton(onClick = { showFind = true }) {
+                            Icon(Icons.Rounded.Search, contentDescription = "Search in article")
+                        }
+                        IconButton(
+                            onClick = { showContents = true },
+                            enabled = state.sections.isNotEmpty(),
+                        ) {
+                            Icon(Icons.AutoMirrored.Rounded.Toc, contentDescription = "Contents")
+                        }
+                    }
+                }
             }
 
             if (showFind) {
@@ -197,6 +284,110 @@ fun ArticleScreen(
                 )
             }
         }
+
+        // Link preview: full-width card pinned above the footer pill, fixed height so
+        // it never jumps around with description length. Tap outside to dismiss.
+        val preview = state.preview
+        if (preview != null || state.previewLoading) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .pointerInput(Unit) { detectTapGestures { vm.dismissPreview() } },
+            )
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp)
+                    .padding(bottom = 88.dp)
+                    .height(168.dp),
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.surface,
+                shadowElevation = 12.dp,
+            ) {
+                if (state.previewLoading) {
+                    Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
+                } else if (preview != null) {
+                    Row(Modifier.fillMaxSize()) {
+                        ArticleThumb(
+                            title = preview.displayTitle,
+                            url = preview.thumbnailUrl,
+                            modifier = Modifier.width(120.dp).fillMaxHeight(),
+                            monogramSize = 40.sp,
+                        )
+                        Column(Modifier.weight(1f).padding(start = 14.dp, top = 12.dp, end = 12.dp, bottom = 6.dp)) {
+                            Text(
+                                preview.displayTitle,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                preview.description ?: preview.extract.orEmpty(),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 3,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(top = 4.dp),
+                            )
+                            Spacer(Modifier.weight(1f))
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                TextButton(onClick = { vm.dismissPreview() }) { Text("Close") }
+                                Button(onClick = {
+                                    val t = preview.title
+                                    vm.dismissPreview()
+                                    onNavigateToArticle(lang, t, vm.articleId)
+                                }) { Text("Read") }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Idle gate: blurs the article and shows a prompt. Deliberately has NO pointer
+        // handling: the outer Box's Initial-pass observer already resets the idle timer
+        // on any touch, which dismisses this overlay - and because nothing here
+        // participates in hit testing, that same gesture reaches the WebView and
+        // scrolls immediately. No "tap first, then interact" double step.
+        if (idlePaused) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.2f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Surface(
+                    shape = MaterialTheme.shapes.large,
+                    color = MaterialTheme.colorScheme.surface,
+                    shadowElevation = 12.dp,
+                ) {
+                    Column(
+                        Modifier.padding(horizontal = 32.dp, vertical = 28.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Icon(
+                            Icons.Rounded.PauseCircle, contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(36.dp),
+                        )
+                        Text(
+                            "Reading paused",
+                            style = MaterialTheme.typography.titleLarge,
+                            modifier = Modifier.padding(top = 12.dp),
+                        )
+                        Text(
+                            "Tap anywhere to keep reading",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
+                    }
+                }
+            }
+        }
+        }
     }
 
     // Contents panel sliding in from the right
@@ -209,56 +400,6 @@ fun ArticleScreen(
             showContents = false
         },
     )
-
-    // Link preview
-    val preview = state.preview
-    if (preview != null || state.previewLoading) {
-        Dialog(onDismissRequest = { vm.dismissPreview() }) {
-            Surface(
-                shape = MaterialTheme.shapes.large,
-                color = MaterialTheme.colorScheme.surface,
-            ) {
-                Column(Modifier.padding(20.dp)) {
-                    if (state.previewLoading) {
-                        Box(Modifier.fillMaxWidth().padding(24.dp), Alignment.Center) {
-                            CircularProgressIndicator()
-                        }
-                    } else if (preview != null) {
-                        preview.thumbnailUrl?.let {
-                            AsyncImage(
-                                model = it, contentDescription = null,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(180.dp)
-                                    .clip(MaterialTheme.shapes.medium)
-                                    .background(Color.Black),
-                                contentScale = ContentScale.Fit,
-                            )
-                        }
-                        Text(preview.displayTitle, fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(top = 12.dp),
-                            style = MaterialTheme.typography.titleLarge)
-                        preview.description?.let {
-                            Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        preview.extract?.let {
-                            Text(it, maxLines = 6,
-                                modifier = Modifier.padding(top = 8.dp),
-                                style = MaterialTheme.typography.bodyMedium)
-                        }
-                        Row(Modifier.fillMaxWidth().padding(top = 16.dp), Arrangement.End) {
-                            TextButton(onClick = { vm.dismissPreview() }) { Text("Close") }
-                            Button(onClick = {
-                                val t = preview.title
-                                vm.dismissPreview()
-                                onNavigateToArticle(lang, t, vm.articleId)
-                            }) { Text("Read") }
-                        }
-                    }
-                }
-            }
-        }
-    }
 
     // Fullscreen image with pinch zoom
     fullscreenImage?.let { src ->
@@ -304,9 +445,9 @@ private fun FindBar(
                 placeholder = { Text("Find in article") },
                 singleLine = true,
             )
-            IconButton(onClick = onPrev) { Icon(Icons.Default.KeyboardArrowUp, "Previous") }
-            IconButton(onClick = onNext) { Icon(Icons.Default.KeyboardArrowDown, "Next") }
-            IconButton(onClick = onClose) { Icon(Icons.Default.Close, "Close") }
+            IconButton(onClick = onPrev) { Icon(Icons.Rounded.KeyboardArrowUp, "Previous") }
+            IconButton(onClick = onNext) { Icon(Icons.Rounded.KeyboardArrowDown, "Next") }
+            IconButton(onClick = onClose) { Icon(Icons.Rounded.Close, "Close") }
         }
     }
 }
@@ -318,48 +459,124 @@ private fun ContentsPanel(
     onDismiss: () -> Unit,
     onPick: (anchor: String) -> Unit,
 ) {
-    Box(Modifier.fillMaxSize()) {
-        AnimatedVisibility(visible, enter = fadeIn(), exit = fadeOut()) {
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .background(Color(0x99000000))
-                    .clickable(onClick = onDismiss),
-            )
+    val density = LocalDensity.current
+    val panelWidthDp = 300.dp
+    val panelWidthPx = with(density) { panelWidthDp.toPx() }
+
+    // Single source of truth for the panel's horizontal position, driven by both
+    // open/close state and drag gestures, so they never fight or snap against each other.
+    val offsetX = remember { Animatable(panelWidthPx) }
+    var rendered by remember { mutableStateOf(visible) }
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(visible) {
+        if (visible) {
+            rendered = true
+            offsetX.animateTo(0f, tween(280, easing = FastOutSlowInEasing))
+        } else {
+            offsetX.animateTo(panelWidthPx, tween(220, easing = FastOutSlowInEasing))
+            rendered = false
         }
-        AnimatedVisibility(
-            visible = visible,
-            modifier = Modifier.align(Alignment.CenterEnd),
-            enter = slideInHorizontally { it },
-            exit = slideOutHorizontally { it },
+    }
+
+    if (!rendered) return
+
+    val scrimAlpha = (1f - (offsetX.value / panelWidthPx)).coerceIn(0f, 1f)
+
+    Box(Modifier.fillMaxSize()) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.55f * scrimAlpha))
+                .clickable(onClick = onDismiss),
+        )
+        Surface(
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .fillMaxHeight()
+                .width(panelWidthDp)
+                .offset { IntOffset(offsetX.value.roundToInt(), 0) }
+                // Swipe the panel back to the right to dismiss it.
+                .pointerInput(Unit) {
+                    detectHorizontalDragGestures(
+                        onDragEnd = {
+                            val dismiss = offsetX.value > panelWidthPx * 0.35f
+                            scope.launch {
+                                if (dismiss) {
+                                    offsetX.animateTo(panelWidthPx, tween(200, easing = FastOutLinearInEasing))
+                                    onDismiss()
+                                } else {
+                                    offsetX.animateTo(0f, spring(stiffness = Spring.StiffnessMediumLow))
+                                }
+                            }
+                        },
+                        onDragCancel = {
+                            scope.launch { offsetX.animateTo(0f, spring(stiffness = Spring.StiffnessMediumLow)) }
+                        },
+                    ) { _, amount ->
+                        scope.launch { offsetX.snapTo((offsetX.value + amount).coerceIn(0f, panelWidthPx)) }
+                    }
+                },
+            color = MaterialTheme.colorScheme.surface,
+            shape = androidx.compose.foundation.shape.RoundedCornerShape(
+                topStart = 24.dp, bottomStart = 24.dp,
+            ),
         ) {
-            Surface(
-                modifier = Modifier.fillMaxHeight().width(300.dp),
-                tonalElevation = 4.dp,
-                color = MaterialTheme.colorScheme.surface,
-            ) {
-                Column(Modifier.fillMaxHeight()) {
-                    Text(
-                        "Contents",
-                        style = MaterialTheme.typography.titleLarge,
-                        modifier = Modifier.padding(16.dp),
+            val listState = rememberLazyListState()
+            Box(Modifier.fillMaxSize()) {
+                Column(Modifier.fillMaxHeight().statusBarsPadding()) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = 20.dp, end = 6.dp, top = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "Contents",
+                            style = MaterialTheme.typography.titleLarge,
+                            modifier = Modifier.weight(1f),
+                        )
+                        IconButton(onClick = onDismiss) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Close contents")
+                        }
+                    }
+                    HorizontalDivider(
+                        Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant,
                     )
-                    LazyColumn(Modifier.fillMaxWidth()) {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+                    ) {
                         items(sections) { section ->
+                            val topLevel = section.level < 3
                             Text(
                                 section.title,
-                                style = MaterialTheme.typography.bodyLarge,
+                                style = if (topLevel) MaterialTheme.typography.titleMedium
+                                else MaterialTheme.typography.bodyMedium,
+                                color = if (topLevel) MaterialTheme.colorScheme.onSurface
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable { onPick(section.anchor) }
                                     .padding(
-                                        start = if (section.level >= 3) 32.dp else 16.dp,
-                                        end = 16.dp, top = 12.dp, bottom = 12.dp,
+                                        start = if (topLevel) 20.dp else 36.dp,
+                                        end = 16.dp,
+                                        top = if (topLevel) 12.dp else 8.dp,
+                                        bottom = if (topLevel) 12.dp else 8.dp,
                                     ),
                             )
                         }
                     }
                 }
+                FloatingScrollbar(
+                    state = listState,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .fillMaxHeight()
+                        .statusBarsPadding()
+                        .padding(top = 56.dp, bottom = 12.dp),
+                )
             }
         }
     }
@@ -374,7 +591,7 @@ private fun DebugOverlay(engagedMs: Long, estimateMs: Long, wordCount: Int, modi
         shape = MaterialTheme.shapes.small,
     ) {
         Column(Modifier.padding(8.dp)) {
-            Text("DEBUG", color = Color(0xFF8B98FF), fontWeight = FontWeight.Bold,
+            Text("DEBUG", color = Color(0xFFFFB35C), fontWeight = FontWeight.Bold,
                 style = MaterialTheme.typography.labelMedium)
             Text("words: $wordCount", color = Color.White,
                 style = MaterialTheme.typography.labelMedium)
