@@ -14,7 +14,8 @@ data class ArticleSummary(
 
 data class SearchResult(
     val title: String,
-    val snippet: String,
+    val description: String?,
+    val thumbnailUrl: String?,
 )
 
 /** Full article payload for the reader. */

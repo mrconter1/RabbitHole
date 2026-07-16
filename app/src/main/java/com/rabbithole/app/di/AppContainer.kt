@@ -54,7 +54,7 @@ class AppContainer(context: Context) {
     private val db: RabbitDatabase = RabbitDatabase.get(context)
 
     val readingRepository: ReadingRepository =
-        ReadingRepository(db.articleDao(), db.sessionDao(), db.graphDao())
+        ReadingRepository(db.articleDao(), db.sessionDao(), db.graphDao(), db.nodePositionDao())
 
     val settingsRepository: SettingsRepository = SettingsRepository(context)
 }

@@ -31,6 +31,12 @@ interface ArticleDao {
 
     @Query("SELECT COALESCE(SUM(wordCount), 0) FROM articles")
     fun observeTotalWords(): Flow<Long>
+
+    @Query("UPDATE articles SET scrollProgress = :progress WHERE id = :id")
+    suspend fun updateScrollProgress(id: String, progress: Float)
+
+    @Query("DELETE FROM articles")
+    suspend fun deleteAll()
 }
 
 @Dao
@@ -43,6 +49,9 @@ interface SessionDao {
 
     @Query("SELECT * FROM reading_sessions ORDER BY startedAt DESC")
     fun observeAll(): Flow<List<ReadingSessionEntity>>
+
+    @Query("DELETE FROM reading_sessions")
+    suspend fun deleteAll()
 }
 
 @Dao
@@ -52,4 +61,19 @@ interface GraphDao {
 
     @Query("SELECT * FROM graph_edges")
     fun observeEdges(): Flow<List<GraphEdgeEntity>>
+
+    @Query("DELETE FROM graph_edges")
+    suspend fun deleteAll()
+}
+
+@Dao
+interface NodePositionDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(positions: List<NodePositionEntity>)
+
+    @Query("SELECT * FROM node_positions")
+    suspend fun getAll(): List<NodePositionEntity>
+
+    @Query("DELETE FROM node_positions")
+    suspend fun deleteAll()
 }

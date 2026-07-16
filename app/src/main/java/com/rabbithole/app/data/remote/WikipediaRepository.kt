@@ -57,10 +57,18 @@ class WikipediaRepository(private val service: WikipediaService) {
         withContext(Dispatchers.IO) {
             if (query.isBlank()) return@withContext emptyList()
             runCatching {
-                val url = "${base(lang)}/w/api.php?action=query&list=search&format=json&formatversion=2"
-                service.search(url, query, limit).query?.search.orEmpty().mapNotNull { hit ->
-                    hit.title?.let { SearchResult(it, hit.snippet.orEmpty()) }
-                }
+                // generator=search + pageimages gives thumbnails and short descriptions
+                // in one call; `index` restores relevance order (pages come unsorted).
+                val url = "${base(lang)}/w/api.php?action=query&generator=search" +
+                    "&prop=pageimages%7Cdescription&piprop=thumbnail&pithumbsize=144" +
+                    "&format=json&formatversion=2"
+                service.search(url, query, limit).query?.pages.orEmpty()
+                    .sortedBy { it.index ?: Int.MAX_VALUE }
+                    .mapNotNull { page ->
+                        page.title?.let {
+                            SearchResult(it, page.description, page.thumbnail?.source)
+                        }
+                    }
             }.getOrElse { emptyList() }
         }
 

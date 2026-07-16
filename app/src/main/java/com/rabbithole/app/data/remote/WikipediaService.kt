@@ -1,7 +1,7 @@
 package com.rabbithole.app.data.remote
 
 import com.rabbithole.app.data.remote.model.FeaturedFeedDto
-import com.rabbithole.app.data.remote.model.SearchResponseDto
+import com.rabbithole.app.data.remote.model.GenSearchResponseDto
 import com.rabbithole.app.data.remote.model.SummaryDto
 import retrofit2.http.GET
 import retrofit2.http.Query
@@ -25,7 +25,7 @@ interface WikipediaService {
     @GET
     suspend fun search(
         @Url url: String,
-        @Query("srsearch") query: String,
-        @Query("srlimit") limit: Int,
-    ): SearchResponseDto
+        @Query("gsrsearch") query: String,
+        @Query("gsrlimit") limit: Int,
+    ): GenSearchResponseDto
 }

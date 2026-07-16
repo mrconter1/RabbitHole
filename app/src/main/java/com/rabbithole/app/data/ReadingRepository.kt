@@ -4,6 +4,8 @@ import com.rabbithole.app.data.local.ArticleDao
 import com.rabbithole.app.data.local.ArticleEntity
 import com.rabbithole.app.data.local.GraphDao
 import com.rabbithole.app.data.local.GraphEdgeEntity
+import com.rabbithole.app.data.local.NodePositionDao
+import com.rabbithole.app.data.local.NodePositionEntity
 import com.rabbithole.app.data.local.ReadingSessionEntity
 import com.rabbithole.app.data.local.SessionDao
 import com.rabbithole.app.domain.ArticleSummary
@@ -17,6 +19,7 @@ class ReadingRepository(
     private val articleDao: ArticleDao,
     private val sessionDao: SessionDao,
     private val graphDao: GraphDao,
+    private val positionDao: NodePositionDao,
 ) {
     fun estimatedReadMs(wordCount: Int, avgWpm: Int): Long =
         if (avgWpm <= 0) 0L else (wordCount.toLong() * 60_000L) / avgWpm
@@ -91,4 +94,19 @@ class ReadingRepository(
     fun observeArticleCount(): Flow<Int> = articleDao.observeCount()
     fun observeTotalEngagedMs(): Flow<Long> = articleDao.observeTotalEngagedMs()
     fun observeTotalWords(): Flow<Long> = articleDao.observeTotalWords()
+
+    suspend fun saveScrollProgress(articleId: String, progress: Float) =
+        articleDao.updateScrollProgress(articleId, progress.coerceIn(0f, 1f))
+
+    suspend fun getNodePositions(): List<NodePositionEntity> = positionDao.getAll()
+    suspend fun saveNodePositions(positions: List<NodePositionEntity>) =
+        positionDao.upsertAll(positions)
+
+    /** Wipes all reading data: history, sessions, the graph, and its layout. Irreversible. */
+    suspend fun resetAll() {
+        sessionDao.deleteAll()
+        graphDao.deleteAll()
+        positionDao.deleteAll()
+        articleDao.deleteAll()
+    }
 }

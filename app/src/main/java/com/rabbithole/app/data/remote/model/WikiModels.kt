@@ -46,21 +46,22 @@ data class MostReadDto(
     @Json(name = "articles") val articles: List<SummaryDto>? = null,
 )
 
-// ---- Search (Action API) ----
+// ---- Search (Action API, generator=search + pageimages for thumbnails) ----
 
 @JsonClass(generateAdapter = true)
-data class SearchResponseDto(
-    @Json(name = "query") val query: SearchQueryDto? = null,
+data class GenSearchResponseDto(
+    @Json(name = "query") val query: GenSearchQueryDto? = null,
 )
 
 @JsonClass(generateAdapter = true)
-data class SearchQueryDto(
-    @Json(name = "search") val search: List<SearchHitDto>? = null,
+data class GenSearchQueryDto(
+    @Json(name = "pages") val pages: List<GenSearchPageDto>? = null,
 )
 
 @JsonClass(generateAdapter = true)
-data class SearchHitDto(
+data class GenSearchPageDto(
     @Json(name = "title") val title: String? = null,
-    @Json(name = "snippet") val snippet: String? = null,
-    @Json(name = "wordcount") val wordCount: Int? = null,
+    @Json(name = "index") val index: Int? = null,
+    @Json(name = "description") val description: String? = null,
+    @Json(name = "thumbnail") val thumbnail: ImageDto? = null,
 )

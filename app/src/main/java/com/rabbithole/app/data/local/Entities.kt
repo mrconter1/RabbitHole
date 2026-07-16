@@ -22,6 +22,8 @@ data class ArticleEntity(
     val lastReadAt: Long,
     val totalEngagedMs: Long,
     val openCount: Int,
+    /** Last reading position as a fraction of the scrollable article height (0..1). */
+    val scrollProgress: Float = 0f,
 )
 
 /** A single continuous reading session on one article. */
@@ -35,6 +37,14 @@ data class ReadingSessionEntity(
     val startedAt: Long,
     val endedAt: Long,
     val engagedMs: Long,
+)
+
+/** Persisted graph layout position for one article's node (world units). */
+@Entity(tableName = "node_positions")
+data class NodePositionEntity(
+    @PrimaryKey val articleId: String,
+    val x: Float,
+    val y: Float,
 )
 
 /** A directed edge: user navigated from [fromArticleId] to [toArticleId] via a link. */
