@@ -2,14 +2,17 @@ package com.rabbithole.app.ui.common
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -24,11 +27,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.rabbithole.app.domain.SearchResult
 import kotlinx.coroutines.delay
 
@@ -69,11 +75,12 @@ fun SearchOverlay(
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp)
                     .focusRequester(focus),
+                shape = MaterialTheme.shapes.extraLarge,
                 placeholder = { Text("Search Wikipedia (${languageName(lang)})") },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                 trailingIcon = {
                     IconButton(onClick = onClose) {
-                        Icon(Icons.Default.Close, contentDescription = "Close search")
+                        Icon(Icons.Rounded.Close, contentDescription = "Close search")
                     }
                 },
                 singleLine = true,
@@ -88,21 +95,31 @@ fun SearchOverlay(
             }
             LazyColumn(Modifier.fillMaxSize()) {
                 items(results) { r ->
-                    Column(
+                    Row(
                         Modifier
                             .fillMaxWidth()
                             .clickable { onPick(r.title) }
-                            .padding(horizontal = 16.dp, vertical = 12.dp)
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(r.title, style = MaterialTheme.typography.titleMedium)
-                        val snippet = stripSnippetHtml(r.snippet)
-                        if (snippet.isNotBlank()) {
-                            Text(
-                                snippet,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 2,
-                            )
+                        ArticleThumb(
+                            title = r.title,
+                            url = r.thumbnailUrl,
+                            modifier = Modifier
+                                .size(52.dp)
+                                .clip(RoundedCornerShape(12.dp)),
+                            monogramSize = 22.sp,
+                        )
+                        Column(Modifier.padding(start = 12.dp)) {
+                            Text(r.title, style = MaterialTheme.typography.titleMedium)
+                            r.description?.takeIf { it.isNotBlank() }?.let {
+                                Text(
+                                    it,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                )
+                            }
                         }
                     }
                     HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)

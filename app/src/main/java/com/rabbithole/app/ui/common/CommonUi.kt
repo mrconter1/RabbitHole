@@ -19,10 +19,6 @@ val WikiLanguages: List<Pair<String, String>> = listOf(
 fun languageName(code: String): String =
     WikiLanguages.firstOrNull { it.first == code }?.second ?: code.uppercase()
 
-/** Strips the HTML that the search API returns in snippets. */
-fun stripSnippetHtml(s: String): String =
-    s.replace(Regex("<[^>]+>"), "").replace("&quot;", "\"").replace("&amp;", "&").trim()
-
 fun formatDuration(ms: Long): String {
     val totalSec = ms / 1000
     val h = totalSec / 3600
