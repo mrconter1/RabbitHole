@@ -4,20 +4,22 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.List
-import androidx.compose.material.icons.filled.BarChart
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.rounded.AutoStories
+import androidx.compose.material.icons.rounded.Hub
+import androidx.compose.material.icons.rounded.Insights
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.dp
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -43,7 +45,10 @@ fun RabbitApp() {
     Scaffold(
         bottomBar = {
             if (showBottomBar) {
-                NavigationBar {
+                NavigationBar(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 0.dp,
+                ) {
                     TopLevel.entries.forEach { dest ->
                         NavigationBarItem(
                             selected = currentRoute == dest.route,
@@ -56,6 +61,13 @@ fun RabbitApp() {
                             },
                             icon = { Icon(iconFor(dest), contentDescription = dest.label) },
                             label = { Text(dest.label) },
+                            colors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                selectedTextColor = MaterialTheme.colorScheme.primary,
+                                indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            ),
                         )
                     }
                 }
@@ -84,7 +96,13 @@ fun RabbitApp() {
             }
             composable(Routes.GRAPH) {
                 Box(Modifier.padding(padding)) {
-                    GraphScreen(onOpenDetail = { id -> navController.navigate(Routes.detail(id)) })
+                    GraphScreen(
+                        onOpenArticle = { lang, title ->
+                            history.onForwardNavigation()
+                            navController.navigate(Routes.article(lang, title, null))
+                        },
+                        onOpenDetail = { id -> navController.navigate(Routes.detail(id)) },
+                    )
                 }
             }
             composable(Routes.STATS) { Box(Modifier.padding(padding)) { StatsScreen() } }
@@ -120,6 +138,13 @@ fun RabbitApp() {
                             navController.navigate(Routes.article(it.lang, it.title, it.fromId))
                         }
                     },
+                    onHome = {
+                        history.onForwardNavigation()
+                        navController.navigate(Routes.HOME) {
+                            popUpTo(Routes.HOME) { inclusive = false }
+                            launchSingleTop = true
+                        }
+                    },
                     canForward = history.canForward,
                 )
             }
@@ -143,8 +168,8 @@ fun RabbitApp() {
 }
 
 private fun iconFor(dest: TopLevel): ImageVector = when (dest) {
-    TopLevel.Home -> Icons.Default.Home
-    TopLevel.Graph -> Icons.Default.Share
-    TopLevel.Stats -> Icons.Default.BarChart
-    TopLevel.Settings -> Icons.Default.Settings
+    TopLevel.Home -> Icons.Rounded.AutoStories
+    TopLevel.Graph -> Icons.Rounded.Hub
+    TopLevel.Stats -> Icons.Rounded.Insights
+    TopLevel.Settings -> Icons.Rounded.Tune
 }

@@ -1,12 +1,15 @@
 package com.rabbithole.app.feature.settings
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -14,6 +17,7 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -26,6 +30,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.rabbithole.app.di.containerFactory
 import com.rabbithole.app.di.rememberContainer
+import com.rabbithole.app.ui.common.FloatingScrollbar
 import com.rabbithole.app.ui.common.LanguagePickerDialog
 import com.rabbithole.app.ui.common.languageName
 
@@ -33,14 +38,19 @@ import com.rabbithole.app.ui.common.languageName
 fun SettingsScreen() {
     val container = rememberContainer()
     val vm: SettingsViewModel = viewModel(
-        factory = containerFactory(container) { SettingsViewModel(it.settingsRepository) },
+        factory = containerFactory(container) {
+            SettingsViewModel(it.settingsRepository, it.readingRepository)
+        },
     )
     val s by vm.settings.collectAsStateWithLifecycle()
 
     var picker by remember { mutableStateOf<String?>(null) } // "article" | "ui" | "home"
+    var showResetDialog by remember { mutableStateOf(false) }
+    val scrollState = rememberScrollState()
 
+    Box(Modifier.fillMaxWidth()) {
     Column(
-        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 32.dp),
+        Modifier.fillMaxWidth().verticalScroll(scrollState).padding(bottom = 32.dp),
     ) {
         Text("Settings", style = MaterialTheme.typography.headlineLarge, modifier = Modifier.padding(16.dp))
 
@@ -74,6 +84,26 @@ fun SettingsScreen() {
             ) { vm.setAvgWpm(it.toInt()) }
         }
 
+        SettingGroup("Data") {
+            Row(
+                Modifier.fillMaxWidth().clickable { showResetDialog = true }.padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "Reset reading data",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                    Text(
+                        "Delete all history, statistics and the graph",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+
         SettingGroup("Developer") {
             Row(
                 Modifier.fillMaxWidth().padding(16.dp),
@@ -96,6 +126,35 @@ fun SettingsScreen() {
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(16.dp),
+        )
+    }
+    FloatingScrollbar(
+        state = scrollState,
+        modifier = Modifier.align(Alignment.TopEnd).fillMaxHeight().padding(vertical = 8.dp),
+    )
+    }
+
+    if (showResetDialog) {
+        AlertDialog(
+            onDismissRequest = { showResetDialog = false },
+            title = { Text("Reset reading data?") },
+            text = {
+                Text(
+                    "This permanently deletes your entire reading history, " +
+                        "all statistics and your knowledge graph. This cannot be undone."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    vm.resetReadingData()
+                    showResetDialog = false
+                }) {
+                    Text("Reset everything", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showResetDialog = false }) { Text("Cancel") }
+            },
         )
     }
 

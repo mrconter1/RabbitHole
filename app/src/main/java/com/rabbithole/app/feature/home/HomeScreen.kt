@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -15,12 +16,17 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -47,8 +53,11 @@ import com.rabbithole.app.data.local.ArticleEntity
 import com.rabbithole.app.di.containerFactory
 import com.rabbithole.app.di.rememberContainer
 import com.rabbithole.app.domain.ArticleSummary
+import com.rabbithole.app.ui.common.ArticleThumb
+import com.rabbithole.app.ui.common.FloatingScrollbar
 import com.rabbithole.app.ui.common.SearchOverlay
 import com.rabbithole.app.ui.common.languageName
+import androidx.compose.ui.unit.sp
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -66,9 +75,12 @@ fun HomeScreen(
     val featured by vm.featured.collectAsStateWithLifecycle()
     val recent by vm.recent.collectAsStateWithLifecycle()
     var showSearch by remember { mutableStateOf(false) }
+    val listState = rememberLazyListState()
 
+    Box(Modifier.fillMaxSize()) {
     LazyColumn(
-        Modifier.fillMaxWidth(),
+        state = listState,
+        modifier = Modifier.fillMaxWidth(),
         contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 24.dp),
     ) {
         item {
@@ -77,19 +89,46 @@ fun HomeScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text("Rabbithole", style = MaterialTheme.typography.headlineLarge, modifier = Modifier.weight(1f))
-                TextButton(onClick = onPickLanguage) { Text(languageName(lang)) }
+                Surface(
+                    onClick = onPickLanguage,
+                    shape = MaterialTheme.shapes.extraLarge,
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                ) {
+                    Row(
+                        Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            Icons.Rounded.Language, contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            "  " + languageName(lang),
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
+                }
             }
         }
         item {
             Surface(
                 onClick = { showSearch = true },
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                shape = RoundedCornerShape(28.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant,
+                shape = MaterialTheme.shapes.extraLarge,
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             ) {
-                Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Search, contentDescription = null)
-                    Text("  Search Wikipedia", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(Modifier.padding(horizontal = 18.dp, vertical = 15.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        Icons.Rounded.Search, contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                    Text(
+                        "  Search Wikipedia",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
                 }
             }
         }
@@ -123,11 +162,22 @@ fun HomeScreen(
                 featured.articles.firstOrNull()?.let { hero ->
                     item { HeroCard(hero) { onOpenArticle(hero.lang, hero.title) } }
                 }
-                items(featured.articles.drop(1)) { summary ->
-                    FeaturedCard(summary) { onOpenArticle(summary.lang, summary.title) }
+                itemsIndexed(featured.articles.drop(1)) { index, summary ->
+                    if (index > 0) {
+                        HorizontalDivider(
+                            Modifier.padding(start = 116.dp, end = 16.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant,
+                        )
+                    }
+                    FeaturedRow(summary) { onOpenArticle(summary.lang, summary.title) }
                 }
             }
         }
+    }
+    FloatingScrollbar(
+        state = listState,
+        modifier = Modifier.align(Alignment.TopEnd).fillMaxHeight().padding(vertical = 8.dp),
+    )
     }
 
     if (showSearch) {
@@ -159,14 +209,13 @@ private fun HeroCard(summary: ArticleSummary, onClick: () -> Unit) {
         onClick = onClick,
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
     ) {
-        Box(Modifier.fillMaxWidth().height(210.dp).background(Color.Black)) {
-            summary.thumbnailUrl?.let {
-                AsyncImage(
-                    model = it, contentDescription = null,
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Crop,
-                )
-            }
+        Box(Modifier.fillMaxWidth().height(210.dp)) {
+            ArticleThumb(
+                title = summary.displayTitle,
+                url = summary.thumbnailUrl,
+                modifier = Modifier.fillMaxSize(),
+                monogramSize = 72.sp,
+            )
             // Bottom scrim so the title reads over any image.
             Box(
                 Modifier
@@ -197,51 +246,73 @@ private fun HeroCard(summary: ArticleSummary, onClick: () -> Unit) {
     }
 }
 
+/** Mini-hero: full-bleed image with a scrim and the title overlaid. */
 @Composable
 private fun RecentCard(article: ArticleEntity, onClick: () -> Unit) {
-    Card(onClick = onClick, modifier = Modifier.width(150.dp)) {
-        Column {
-            Box(Modifier.fillMaxWidth().height(90.dp).background(Color.Black)) {
-                article.thumbnailUrl?.let {
-                    AsyncImage(model = it, contentDescription = null,
-                        modifier = Modifier.fillMaxWidth().height(90.dp), contentScale = ContentScale.Crop)
-                }
-            }
+    Card(onClick = onClick, modifier = Modifier.width(160.dp)) {
+        Box(Modifier.fillMaxWidth().height(120.dp)) {
+            val hasImage = article.thumbnailUrl != null
+            ArticleThumb(
+                title = article.displayTitle,
+                url = article.thumbnailUrl,
+                modifier = Modifier.fillMaxSize(),
+                monogramSize = 40.sp,
+            )
+            // Scrim only over real images; the monogram gradient is already dark enough.
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            0.3f to Color.Transparent,
+                            1f to if (hasImage) Color(0xDD000000) else Color(0x99000000),
+                        )
+                    ),
+            )
             Text(
                 article.displayTitle,
-                style = MaterialTheme.typography.titleMedium,
+                color = Color.White,
+                style = MaterialTheme.typography.labelLarge,
                 maxLines = 2, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(8.dp),
+                modifier = Modifier.align(Alignment.BottomStart).padding(10.dp),
             )
         }
     }
 }
 
+/** Editorial list row: rounded thumb (or monogram), title and description, no card chrome. */
 @Composable
-private fun FeaturedCard(summary: ArticleSummary, onClick: () -> Unit) {
-    Card(
-        onClick = onClick,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+private fun FeaturedRow(summary: ArticleSummary, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            summary.thumbnailUrl?.let {
-                AsyncImage(
-                    model = it, contentDescription = null,
-                    modifier = Modifier
-                        .size(72.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Color.Black),
-                    contentScale = ContentScale.Crop,
+        ArticleThumb(
+            title = summary.displayTitle,
+            url = summary.thumbnailUrl,
+            modifier = Modifier
+                .size(84.dp)
+                .clip(RoundedCornerShape(16.dp)),
+            monogramSize = 30.sp,
+        )
+        Column(Modifier.padding(start = 14.dp)) {
+            Text(
+                summary.displayTitle,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 2, overflow = TextOverflow.Ellipsis,
+            )
+            summary.description?.let {
+                Text(
+                    it,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 2.dp),
                 )
-            }
-            Column(Modifier.padding(start = 12.dp)) {
-                Text(summary.displayTitle, style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                summary.description?.let {
-                    Text(it, style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2, overflow = TextOverflow.Ellipsis)
-                }
             }
         }
     }

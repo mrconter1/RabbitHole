@@ -4,12 +4,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
@@ -22,12 +24,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.rabbithole.app.di.containerFactory
 import com.rabbithole.app.di.rememberContainer
+import com.rabbithole.app.ui.common.FloatingScrollbar
 
 @Composable
 fun StatsScreen() {
@@ -36,9 +41,11 @@ fun StatsScreen() {
         factory = containerFactory(container) { StatsViewModel(it.readingRepository, it.settingsRepository) },
     )
     val s by vm.ui.collectAsStateWithLifecycle()
+    val scrollState = rememberScrollState()
 
+    Box(Modifier.fillMaxWidth()) {
     Column(
-        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 32.dp),
+        Modifier.fillMaxWidth().verticalScroll(scrollState).padding(bottom = 32.dp),
     ) {
         Text("Your reading", style = MaterialTheme.typography.headlineLarge, modifier = Modifier.padding(16.dp))
 
@@ -58,6 +65,17 @@ fun StatsScreen() {
         Text("This week", style = MaterialTheme.typography.titleLarge,
             modifier = Modifier.padding(start = 16.dp, top = 24.dp, bottom = 8.dp))
         WeeklyChart(s)
+
+        if (s.topics.isNotEmpty()) {
+            Text("By topic", style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier.padding(start = 16.dp, top = 24.dp, bottom = 10.dp))
+            TopicBreakdown(s.topics)
+        }
+    }
+    FloatingScrollbar(
+        state = scrollState,
+        modifier = Modifier.align(Alignment.TopEnd).fillMaxHeight().padding(vertical = 8.dp),
+    )
     }
 }
 
@@ -81,6 +99,56 @@ private fun StatCard(
                 color = MaterialTheme.colorScheme.primary)
             Text(label, style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun TopicBreakdown(topics: List<TopicStat>) {
+    // Stacked share-of-time bar.
+    val withTime = topics.filter { it.fraction > 0f }
+    if (withTime.isNotEmpty()) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .height(12.dp)
+                .clip(RoundedCornerShape(6.dp)),
+        ) {
+            withTime.forEach { t ->
+                Box(
+                    Modifier
+                        .weight(t.fraction)
+                        .fillMaxHeight()
+                        .background(Color(t.topic.colorArgb)),
+                )
+            }
+        }
+    }
+    Column(Modifier.padding(top = 8.dp)) {
+        topics.forEach { t ->
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    Modifier
+                        .size(10.dp)
+                        .clip(CircleShape)
+                        .background(Color(t.topic.colorArgb)),
+                )
+                Text(
+                    "  " + t.topic.label,
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    "${t.minutes.roundToInt()} min · ${t.articles} " +
+                        if (t.articles == 1) "article" else "articles",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
     }
 }

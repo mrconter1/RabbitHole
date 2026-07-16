@@ -2,6 +2,7 @@ package com.rabbithole.app.feature.settings
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.rabbithole.app.data.ReadingRepository
 import com.rabbithole.app.data.settings.AppSettings
 import com.rabbithole.app.data.settings.SettingsRepository
 import kotlinx.coroutines.flow.SharingStarted
@@ -9,7 +10,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
-class SettingsViewModel(private val repo: SettingsRepository) : ViewModel() {
+class SettingsViewModel(
+    private val repo: SettingsRepository,
+    private val readingRepo: ReadingRepository,
+) : ViewModel() {
 
     val settings: StateFlow<AppSettings> =
         repo.settings.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AppSettings())
@@ -22,4 +26,7 @@ class SettingsViewModel(private val repo: SettingsRepository) : ViewModel() {
     fun setHomeLang(v: String) = viewModelScope.launch { repo.setHomeLang(v) }
     fun setAvgWpm(v: Int) = viewModelScope.launch { repo.setAvgWpm(v) }
     fun setDebugMode(v: Boolean) = viewModelScope.launch { repo.setDebugMode(v) }
+
+    /** Deletes all reading history, sessions, and the graph. */
+    fun resetReadingData() = viewModelScope.launch { readingRepo.resetAll() }
 }
