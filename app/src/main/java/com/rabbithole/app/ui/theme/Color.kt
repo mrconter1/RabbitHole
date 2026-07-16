@@ -2,20 +2,24 @@ package com.rabbithole.app.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
+// "Warm burrow" identity: near-black ink with a warm amber accent.
+
 // Dark palette (default)
-val RabbitBackgroundDark = Color(0xFF0E0F13)
-val RabbitSurfaceDark = Color(0xFF171922)
-val RabbitSurfaceVariantDark = Color(0xFF232634)
-val RabbitPrimary = Color(0xFF8B98FF)
-val RabbitPrimaryContainerDark = Color(0xFF2A2F52)
-val RabbitOnSurfaceDark = Color(0xFFE6E8F0)
-val RabbitOnSurfaceVariantDark = Color(0xFFA9AEC2)
-val RabbitAccent = Color(0xFF6C7BFF)
+val InkBackground = Color(0xFF100F14)
+val InkSurface = Color(0xFF17161D)
+val InkSurfaceVariant = Color(0xFF25222E)
+val Amber = Color(0xFFFFB35C)
+val AmberDeep = Color(0xFF4A2E0E)
+val AmberSoft = Color(0xFFFFD9A8)
+val OnInk = Color(0xFFECE7E1)
+val OnInkMuted = Color(0xFFA69F94)
+val Moss = Color(0xFF9CD8B8)
 
 // Light palette
-val RabbitBackgroundLight = Color(0xFFF7F8FC)
-val RabbitSurfaceLight = Color(0xFFFFFFFF)
-val RabbitSurfaceVariantLight = Color(0xFFEDEFF6)
-val RabbitPrimaryContainerLight = Color(0xFFDFE2FF)
-val RabbitOnSurfaceLight = Color(0xFF15171E)
-val RabbitOnSurfaceVariantLight = Color(0xFF565B6E)
+val PaperBackground = Color(0xFFFAF6F0)
+val PaperSurface = Color(0xFFFFFFFF)
+val PaperSurfaceVariant = Color(0xFFF0EAE0)
+val AmberOnPaper = Color(0xFFA35B00)
+val AmberContainerLight = Color(0xFFFFE2BC)
+val OnPaper = Color(0xFF1E1A14)
+val OnPaperMuted = Color(0xFF6A6258)
