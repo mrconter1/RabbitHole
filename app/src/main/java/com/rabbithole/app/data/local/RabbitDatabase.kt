@@ -13,8 +13,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ReadingSessionEntity::class,
         GraphEdgeEntity::class,
         NodePositionEntity::class,
+        EventEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = false,
 )
 abstract class RabbitDatabase : RoomDatabase() {
@@ -22,6 +23,7 @@ abstract class RabbitDatabase : RoomDatabase() {
     abstract fun sessionDao(): SessionDao
     abstract fun graphDao(): GraphDao
     abstract fun nodePositionDao(): NodePositionDao
+    abstract fun eventDao(): EventDao
 
     companion object {
         /** v2: persisted graph layout positions. */
@@ -46,6 +48,41 @@ abstract class RabbitDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v4: append-only event log. Existing history is backfilled as legacy events so
+         * the log covers everything since install; legacy edges cannot tell a link tap
+         * from a search jump, so they keep their own type.
+         */
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `events` (" +
+                        "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`at` INTEGER NOT NULL, " +
+                        "`type` TEXT NOT NULL, " +
+                        "`articleId` TEXT, " +
+                        "`visitId` TEXT, " +
+                        "`fromArticleId` TEXT, " +
+                        "`via` TEXT, " +
+                        "`text` TEXT, " +
+                        "`value` REAL)"
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_events_at` ON `events` (`at`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_events_articleId` ON `events` (`articleId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_events_visitId` ON `events` (`visitId`)")
+                db.execSQL(
+                    "INSERT INTO `events` (`at`, `type`, `articleId`, `text`, `value`) " +
+                        "SELECT `startedAt`, '${EventType.LEGACY_SESSION}', `articleId`, " +
+                        "CAST(`endedAt` AS TEXT), `engagedMs` FROM `reading_sessions`"
+                )
+                db.execSQL(
+                    "INSERT INTO `events` (`at`, `type`, `articleId`, `fromArticleId`, `via`) " +
+                        "SELECT `createdAt`, '${EventType.LEGACY_EDGE}', `toArticleId`, " +
+                        "`fromArticleId`, '${Via.UNKNOWN}' FROM `graph_edges`"
+                )
+            }
+        }
+
         @Volatile
         private var INSTANCE: RabbitDatabase? = null
 
@@ -56,7 +93,7 @@ abstract class RabbitDatabase : RoomDatabase() {
                     RabbitDatabase::class.java,
                     "rabbithole.db",
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build()
                     .also { INSTANCE = it }
             }

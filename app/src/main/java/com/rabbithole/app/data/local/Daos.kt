@@ -67,6 +67,18 @@ interface GraphDao {
 }
 
 @Dao
+interface EventDao {
+    @Insert
+    suspend fun insert(event: EventEntity): Long
+
+    @Query("SELECT * FROM events ORDER BY at, id")
+    suspend fun getAll(): List<EventEntity>
+
+    @Query("DELETE FROM events")
+    suspend fun deleteAll()
+}
+
+@Dao
 interface NodePositionDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(positions: List<NodePositionEntity>)

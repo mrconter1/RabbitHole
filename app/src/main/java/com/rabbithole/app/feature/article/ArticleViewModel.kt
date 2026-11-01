@@ -2,7 +2,9 @@ package com.rabbithole.app.feature.article
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.rabbithole.app.data.EventLog
 import com.rabbithole.app.data.ReadingRepository
+import com.rabbithole.app.data.local.EventType
 import com.rabbithole.app.data.remote.WikipediaRepository
 import com.rabbithole.app.data.settings.AppSettings
 import com.rabbithole.app.data.settings.SettingsRepository
@@ -16,6 +18,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import java.util.UUID
 
 data class Section(val anchor: String, val title: String, val level: Int)
 
@@ -36,10 +39,18 @@ class ArticleViewModel(
     private val lang: String,
     private val title: String,
     private val fromId: String?,
+    private val via: String,
     private val wikiRepo: WikipediaRepository,
     private val readingRepo: ReadingRepository,
     private val settingsRepo: SettingsRepository,
+    private val eventLog: EventLog,
 ) : ViewModel() {
+
+    /** Ties this screen's open, pauses, scrolls and close together in the event log. */
+    private val visitId = UUID.randomUUID().toString()
+
+    private fun log(type: String, text: String? = null, value: Double? = null) =
+        eventLog.log(type, articleId = articleId, visitId = visitId, text = text, value = value)
 
     private val _state = MutableStateFlow(ArticleUiState())
     val state: StateFlow<ArticleUiState> = _state.asStateFlow()
@@ -76,6 +87,7 @@ class ArticleViewModel(
         val content = wikiRepo.articleContent(lang, title)
         if (content == null) {
             _state.value = _state.value.copy(loading = false, error = "Could not load this article.")
+            log(EventType.ARTICLE_LOAD_FAILED)
             return
         }
         val estimate = readingRepo.estimatedReadMs(content.wordCount, settings.avgWpm)
@@ -93,6 +105,10 @@ class ArticleViewModel(
             engagedMs = liveEngagedMs(),
         )
         val now = System.currentTimeMillis()
+        eventLog.log(
+            EventType.ARTICLE_OPEN, articleId = articleId, visitId = visitId,
+            fromArticleId = fromId, via = via, value = content.wordCount.toDouble(), at = now,
+        )
         readingRepo.recordOpen(content.summary, content.wordCount, settings.avgWpm, now)
         if (!fromId.isNullOrBlank()) {
             readingRepo.recordNavigation(fromId, articleId, now)
@@ -104,6 +120,7 @@ class ArticleViewModel(
     }
 
     fun requestPreview(title: String) {
+        log(EventType.LINK_PREVIEW, text = title)
         viewModelScope.launch {
             _state.value = _state.value.copy(previewLoading = true, preview = null)
             val summary = wikiRepo.summary(lang, title)
@@ -133,6 +150,7 @@ class ArticleViewModel(
             scrollSaveJob = viewModelScope.launch {
                 delay(2_000)
                 readingRepo.saveScrollProgress(articleId, latestScrollProgress)
+                log(EventType.SCROLL, value = latestScrollProgress.toDouble())
             }
         }
     }
@@ -148,9 +166,10 @@ class ArticleViewModel(
      * idle-timeout resume can both fire without one clobbering the other's start time.
      * Starts a 1s ticker so the visible engaged time counts up in real time.
      */
-    fun onScreenResumed() {
+    fun onScreenResumed(reason: String) {
         if (resumeAt != null) return
         resumeAt = System.currentTimeMillis()
+        log(EventType.READ_RESUME, text = reason)
         tickerJob?.cancel()
         tickerJob = viewModelScope.launch {
             while (true) {
@@ -161,7 +180,7 @@ class ArticleViewModel(
     }
 
     /** Ends the current engaged interval, if one is running, and persists it as a session. */
-    fun onScreenPaused() {
+    fun onScreenPaused(reason: String) {
         tickerJob?.cancel()
         tickerJob = null
         scrollSaveJob?.cancel()
@@ -175,6 +194,7 @@ class ArticleViewModel(
         resumeAt = null
         val now = System.currentTimeMillis()
         val engaged = now - start
+        log(EventType.READ_PAUSE, text = reason, value = engaged.toDouble())
         if (engaged <= 0) return
         viewModelScope.launch(NonCancellable) {
             readingRepo.recordSession(articleId, start, now, engaged)
@@ -183,5 +203,9 @@ class ArticleViewModel(
                 _state.value = _state.value.copy(engagedMs = liveEngagedMs())
             }
         }
+    }
+
+    override fun onCleared() {
+        log(EventType.ARTICLE_CLOSE, value = latestScrollProgress.toDouble())
     }
 }

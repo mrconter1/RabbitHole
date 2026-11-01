@@ -76,6 +76,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.ui.unit.sp
+import com.rabbithole.app.data.local.Via
 import com.rabbithole.app.data.settings.DEFAULT_IDLE_TIMEOUT_SEC
 import com.rabbithole.app.di.containerFactory
 import com.rabbithole.app.di.rememberContainer
@@ -94,7 +95,8 @@ fun ArticleScreen(
     lang: String,
     title: String,
     fromId: String?,
-    onNavigateToArticle: (lang: String, title: String, fromId: String?) -> Unit,
+    via: String,
+    onNavigateToArticle: (lang: String, title: String, fromId: String?, via: String) -> Unit,
     onBack: () -> Unit,
     onForward: () -> Unit,
     onHome: () -> Unit,
@@ -104,7 +106,10 @@ fun ArticleScreen(
     val vm: ArticleViewModel = viewModel(
         key = "article:$lang:$title",
         factory = containerFactory(container) {
-            ArticleViewModel(lang, title, fromId, it.wikiRepository, it.readingRepository, it.settingsRepository)
+            ArticleViewModel(
+                lang, title, fromId, via,
+                it.wikiRepository, it.readingRepository, it.settingsRepository, it.eventLog,
+            )
         },
     )
     val state by vm.state.collectAsStateWithLifecycle()
@@ -126,15 +131,15 @@ fun ArticleScreen(
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_RESUME -> vm.onScreenResumed()
-                Lifecycle.Event.ON_PAUSE -> vm.onScreenPaused()
+                Lifecycle.Event.ON_RESUME -> vm.onScreenResumed("lifecycle")
+                Lifecycle.Event.ON_PAUSE -> vm.onScreenPaused("lifecycle")
                 else -> {}
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
-            vm.onScreenPaused()
+            vm.onScreenPaused("leave")
         }
     }
 
@@ -150,10 +155,10 @@ fun ArticleScreen(
     val idleTimeoutFlow = remember { container.settingsRepository.settings.map { it.idleTimeoutSec } }
     val idleTimeoutSec by idleTimeoutFlow.collectAsStateWithLifecycle(initialValue = DEFAULT_IDLE_TIMEOUT_SEC)
     LaunchedEffect(activityTick, idleTimeoutSec) {
-        vm.onScreenResumed()
+        vm.onScreenResumed("activity")
         idlePaused = false
         delay(idleTimeoutSec * 1_000L)
-        vm.onScreenPaused()
+        vm.onScreenPaused("idle")
         idlePaused = true
     }
 
@@ -343,7 +348,7 @@ fun ArticleScreen(
                                 Button(onClick = {
                                     val t = preview.title
                                     vm.dismissPreview()
-                                    onNavigateToArticle(lang, t, vm.articleId)
+                                    onNavigateToArticle(lang, t, vm.articleId, Via.LINK)
                                 }) { Text("Read") }
                             }
                         }
@@ -419,7 +424,7 @@ fun ArticleScreen(
             onSearch = { q -> container.wikiRepository.search(lang, q) },
             onPick = { picked ->
                 showSearch = false
-                onNavigateToArticle(lang, picked, vm.articleId)
+                onNavigateToArticle(lang, picked, vm.articleId, Via.SEARCH)
             },
             onClose = { showSearch = false },
         )

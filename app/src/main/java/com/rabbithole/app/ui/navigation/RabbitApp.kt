@@ -26,6 +26,10 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import androidx.compose.runtime.LaunchedEffect
+import com.rabbithole.app.data.local.EventType
+import com.rabbithole.app.data.local.Via
+import com.rabbithole.app.di.rememberContainer
 import com.rabbithole.app.feature.article.ArticleScreen
 import com.rabbithole.app.feature.detail.ArticleDetailScreen
 import com.rabbithole.app.feature.graph.GraphScreen
@@ -39,6 +43,14 @@ fun RabbitApp() {
     val history = rememberBrowseHistory()
     val backStack by navController.currentBackStackEntryAsState()
     val currentRoute = backStack?.destination?.route
+    val container = rememberContainer()
+
+    // Log every top-level tab the user lands on (articles log their own opens).
+    LaunchedEffect(currentRoute) {
+        if (currentRoute != null && currentRoute in TopLevel.entries.map { it.route }) {
+            container.eventLog.log(EventType.TAB, text = currentRoute)
+        }
+    }
 
     val showBottomBar = currentRoute in TopLevel.entries.map { it.route }
 
@@ -84,9 +96,9 @@ fun RabbitApp() {
             composable(Routes.HOME) {
                 Box(Modifier.padding(padding)) {
                     HomeScreen(
-                        onOpenArticle = { lang, title ->
+                        onOpenArticle = { lang, title, via ->
                             history.onForwardNavigation()
-                            navController.navigate(Routes.article(lang, title, null))
+                            navController.navigate(Routes.article(lang, title, null, via))
                         },
                         onPickLanguage = {
                             navController.navigate(Routes.SETTINGS) { launchSingleTop = true }
@@ -99,7 +111,7 @@ fun RabbitApp() {
                     GraphScreen(
                         onOpenArticle = { lang, title ->
                             history.onForwardNavigation()
-                            navController.navigate(Routes.article(lang, title, null))
+                            navController.navigate(Routes.article(lang, title, null, Via.GRAPH))
                         },
                         onOpenDetail = { id -> navController.navigate(Routes.detail(id)) },
                     )
@@ -116,29 +128,37 @@ fun RabbitApp() {
                     navArgument("from") {
                         type = NavType.StringType; nullable = true; defaultValue = null
                     },
+                    navArgument("via") {
+                        type = NavType.StringType; defaultValue = Via.UNKNOWN
+                    },
                 ),
             ) { entry ->
                 val lang = entry.arguments?.getString("lang") ?: "en"
                 val title = entry.arguments?.getString("title") ?: return@composable
                 val from = entry.arguments?.getString("from")
+                val via = entry.arguments?.getString("via") ?: Via.UNKNOWN
                 ArticleScreen(
                     lang = lang,
                     title = title,
                     fromId = from,
-                    onNavigateToArticle = { l, t, f ->
+                    via = via,
+                    onNavigateToArticle = { l, t, f, v ->
                         history.onForwardNavigation()
-                        navController.navigate(Routes.article(l, t, f))
+                        navController.navigate(Routes.article(l, t, f, v))
                     },
                     onBack = {
+                        container.eventLog.log(EventType.BACK, articleId = "$lang:$title")
                         history.pushOnBack(ForwardEntry(lang, title, from))
                         navController.popBackStack()
                     },
                     onForward = {
                         history.popForward()?.let {
-                            navController.navigate(Routes.article(it.lang, it.title, it.fromId))
+                            container.eventLog.log(EventType.FORWARD, articleId = "${it.lang}:${it.title}")
+                            navController.navigate(Routes.article(it.lang, it.title, it.fromId, Via.FORWARD))
                         }
                     },
                     onHome = {
+                        container.eventLog.log(EventType.HOME, articleId = "$lang:$title")
                         history.onForwardNavigation()
                         navController.navigate(Routes.HOME) {
                             popUpTo(Routes.HOME) { inclusive = false }
@@ -159,7 +179,7 @@ fun RabbitApp() {
                     onBack = { navController.popBackStack() },
                     onOpenArticle = { lang, title ->
                         history.onForwardNavigation()
-                        navController.navigate(Routes.article(lang, title, null))
+                        navController.navigate(Routes.article(lang, title, null, Via.DETAIL))
                     },
                 )
             }

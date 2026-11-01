@@ -3,6 +3,10 @@ package com.rabbithole.app
 import android.app.Application
 import coil.ImageLoader
 import coil.ImageLoaderFactory
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.ProcessLifecycleOwner
+import com.rabbithole.app.data.local.EventType
 import com.rabbithole.app.di.AppContainer
 
 class RabbitholeApp : Application(), ImageLoaderFactory {
@@ -12,6 +16,14 @@ class RabbitholeApp : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
+        // Whole-app foreground/background, independent of which screen is showing.
+        ProcessLifecycleOwner.get().lifecycle.addObserver(LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> container.eventLog.log(EventType.APP_FOREGROUND)
+                Lifecycle.Event.ON_STOP -> container.eventLog.log(EventType.APP_BACKGROUND)
+                else -> {}
+            }
+        })
     }
 
     /**

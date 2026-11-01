@@ -2,6 +2,7 @@ package com.rabbithole.app.data
 
 import com.rabbithole.app.data.local.ArticleDao
 import com.rabbithole.app.data.local.ArticleEntity
+import com.rabbithole.app.data.local.EventDao
 import com.rabbithole.app.data.local.GraphDao
 import com.rabbithole.app.data.local.GraphEdgeEntity
 import com.rabbithole.app.data.local.NodePositionDao
@@ -20,6 +21,7 @@ class ReadingRepository(
     private val sessionDao: SessionDao,
     private val graphDao: GraphDao,
     private val positionDao: NodePositionDao,
+    private val eventDao: EventDao,
 ) {
     fun estimatedReadMs(wordCount: Int, avgWpm: Int): Long =
         if (avgWpm <= 0) 0L else (wordCount.toLong() * 60_000L) / avgWpm
@@ -102,8 +104,9 @@ class ReadingRepository(
     suspend fun saveNodePositions(positions: List<NodePositionEntity>) =
         positionDao.upsertAll(positions)
 
-    /** Wipes all reading data: history, sessions, the graph, and its layout. Irreversible. */
+    /** Wipes all reading data: history, sessions, the graph, its layout and the event log. Irreversible. */
     suspend fun resetAll() {
+        eventDao.deleteAll()
         sessionDao.deleteAll()
         graphDao.deleteAll()
         positionDao.deleteAll()

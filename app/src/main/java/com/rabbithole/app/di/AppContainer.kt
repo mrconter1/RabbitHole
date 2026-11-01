@@ -1,6 +1,7 @@
 package com.rabbithole.app.di
 
 import android.content.Context
+import com.rabbithole.app.data.EventLog
 import com.rabbithole.app.data.ReadingRepository
 import com.rabbithole.app.data.local.RabbitDatabase
 import com.rabbithole.app.data.remote.WikipediaRepository
@@ -53,8 +54,11 @@ class AppContainer(context: Context) {
 
     private val db: RabbitDatabase = RabbitDatabase.get(context)
 
-    val readingRepository: ReadingRepository =
-        ReadingRepository(db.articleDao(), db.sessionDao(), db.graphDao(), db.nodePositionDao())
+    val eventLog: EventLog = EventLog(db.eventDao())
+
+    val readingRepository: ReadingRepository = ReadingRepository(
+        db.articleDao(), db.sessionDao(), db.graphDao(), db.nodePositionDao(), db.eventDao(),
+    )
 
     val settingsRepository: SettingsRepository = SettingsRepository(context)
 }

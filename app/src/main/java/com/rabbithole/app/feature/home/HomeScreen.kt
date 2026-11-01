@@ -50,6 +50,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import com.rabbithole.app.data.local.ArticleEntity
+import com.rabbithole.app.data.local.Via
 import com.rabbithole.app.di.containerFactory
 import com.rabbithole.app.di.rememberContainer
 import com.rabbithole.app.domain.ArticleSummary
@@ -62,7 +63,7 @@ import androidx.compose.ui.unit.sp
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
-    onOpenArticle: (lang: String, title: String) -> Unit,
+    onOpenArticle: (lang: String, title: String, via: String) -> Unit,
     onPickLanguage: () -> Unit,
 ) {
     val container = rememberContainer()
@@ -141,7 +142,7 @@ fun HomeScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     items(recent) { article ->
-                        RecentCard(article) { onOpenArticle(article.lang, article.title) }
+                        RecentCard(article) { onOpenArticle(article.lang, article.title, Via.RECENT) }
                     }
                 }
             }
@@ -160,7 +161,7 @@ fun HomeScreen(
             }
             else -> {
                 featured.articles.firstOrNull()?.let { hero ->
-                    item { HeroCard(hero) { onOpenArticle(hero.lang, hero.title) } }
+                    item { HeroCard(hero) { onOpenArticle(hero.lang, hero.title, Via.FEATURED) } }
                 }
                 itemsIndexed(featured.articles.drop(1)) { index, summary ->
                     if (index > 0) {
@@ -169,7 +170,7 @@ fun HomeScreen(
                             color = MaterialTheme.colorScheme.outlineVariant,
                         )
                     }
-                    FeaturedRow(summary) { onOpenArticle(summary.lang, summary.title) }
+                    FeaturedRow(summary) { onOpenArticle(summary.lang, summary.title, Via.FEATURED) }
                 }
             }
         }
@@ -186,7 +187,7 @@ fun HomeScreen(
             onSearch = { q -> vm.search(lang, q) },
             onPick = { title ->
                 showSearch = false
-                onOpenArticle(lang, title)
+                onOpenArticle(lang, title, Via.SEARCH)
             },
             onClose = { showSearch = false },
         )

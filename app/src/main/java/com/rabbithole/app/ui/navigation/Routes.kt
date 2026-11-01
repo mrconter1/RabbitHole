@@ -8,14 +8,14 @@ object Routes {
     const val STATS = "stats"
     const val SETTINGS = "settings"
 
-    // article/{lang}/{title}?from={fromId}
-    const val ARTICLE = "article/{lang}/{title}?from={from}"
+    // article/{lang}/{title}?from={fromId}&via={via}; via is one of data.local.Via
+    const val ARTICLE = "article/{lang}/{title}?from={from}&via={via}"
     const val ARTICLE_DETAIL = "detail/{articleId}"
 
-    fun article(lang: String, title: String, fromId: String? = null): String {
+    fun article(lang: String, title: String, fromId: String? = null, via: String): String {
         val t = Uri.encode(title)
-        val base = "article/$lang/$t"
-        return if (fromId.isNullOrBlank()) base else "$base?from=${Uri.encode(fromId)}"
+        val from = if (fromId.isNullOrBlank()) "" else "from=${Uri.encode(fromId)}&"
+        return "article/$lang/$t?${from}via=$via"
     }
 
     fun detail(articleId: String): String = "detail/${Uri.encode(articleId)}"

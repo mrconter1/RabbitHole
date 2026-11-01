@@ -9,7 +9,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Search
@@ -35,6 +35,8 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.rabbithole.app.data.local.EventType
+import com.rabbithole.app.di.rememberContainer
 import com.rabbithole.app.domain.SearchResult
 import kotlinx.coroutines.delay
 
@@ -52,6 +54,7 @@ fun SearchOverlay(
     var results by remember { mutableStateOf<List<SearchResult>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
     val focus = remember { FocusRequester() }
+    val eventLog = rememberContainer().eventLog
 
     LaunchedEffect(Unit) { focus.requestFocus() }
 
@@ -63,6 +66,7 @@ fun SearchOverlay(
         loading = true
         delay(280) // debounce
         results = onSearch(query)
+        eventLog.log(EventType.SEARCH_QUERY, text = query, value = results.size.toDouble())
         loading = false
     }
 
@@ -94,11 +98,14 @@ fun SearchOverlay(
                 )
             }
             LazyColumn(Modifier.fillMaxSize()) {
-                items(results) { r ->
+                itemsIndexed(results) { index, r ->
                     Row(
                         Modifier
                             .fillMaxWidth()
-                            .clickable { onPick(r.title) }
+                            .clickable {
+                                eventLog.log(EventType.SEARCH_PICK, text = query, value = index.toDouble(), articleId = "$lang:${r.title}")
+                                onPick(r.title)
+                            }
                             .padding(horizontal = 16.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
