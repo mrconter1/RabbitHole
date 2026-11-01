@@ -81,7 +81,7 @@ class StatsViewModel(
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), StatsUi())
 
     init {
-        viewModelScope.launch { runCatching { topicFetcher.fetchMissing() } }
+        viewModelScope.launch { runCatching { topicFetcher.fetchMissing(); topicFetcher.fetchMissingClasses() } }
     }
 
     /** Reading time and article counts grouped by classified topic, largest first. */

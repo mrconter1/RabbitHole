@@ -51,6 +51,7 @@ object EventType {
     const val FORWARD = "forward"
     const val HOME = "home"
     const val WIKI_TOPICS = "wiki_topics"       // text = "topic=score;topic=score" from Wikimedia's topic model ("" = none)
+    const val WIKIDATA_CLASSES = "wikidata_classes" // text = Wikidata "instance of" labels joined by "|" ("" = none)
     const val LEGACY_SESSION = "legacy_session" // backfilled from reading_sessions: at = start, text = end, value = engaged ms
     const val LEGACY_EDGE = "legacy_edge"       // backfilled from graph_edges (link or search unknown)
     const val LEGACY_EDGE_KIND = "legacy_edge_kind" // verdict on a legacy edge: articleId/fromArticleId as in it, text = link|search

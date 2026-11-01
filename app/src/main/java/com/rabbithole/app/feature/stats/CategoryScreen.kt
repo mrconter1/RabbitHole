@@ -63,7 +63,7 @@ class CategoryViewModel(topic: Topic, repo: ReadingRepository, eventLog: EventLo
     val ui: StateFlow<CategoryUi> = combine(repo.observeAllArticles(), eventLog.observeAll()) { articles, events ->
         val topics = TopicResolver(events)
         val mine = articles.filter { topics.topicOf(it) == topic }
-            .map { it to topics.subtopicOf(it) }
+            .map { it to topics.fieldOf(it) }
             .sortedByDescending { it.first.totalEngagedMs }
         CategoryUi(
             totalMs = mine.sumOf { it.first.totalEngagedMs },

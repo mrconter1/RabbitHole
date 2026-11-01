@@ -188,6 +188,48 @@ class WikipediaRepository(private val service: WikipediaService) {
                 .sortedByDescending { it.second }
         }
 
+    /**
+     * Wikidata's "instance of" class labels for each title ("human", "battle", "island"),
+     * keyed by the title as passed in. Titles without a Wikidata item map to an empty
+     * list. Two steps: the item ids from Wikipedia's page props (50 titles a request),
+     * then every item's classes in one Wikidata query. Throws on network failure.
+     */
+    suspend fun wikidataClasses(lang: String, titles: List<String>): Map<String, List<String>> =
+        withContext(Dispatchers.IO) {
+            val qidOf = HashMap<String, String?>()
+            for (chunk in titles.distinct().chunked(50)) {
+                val r = service.linkQuery(
+                    "${base(lang)}/w/api.php",
+                    mapOf(
+                        "action" to "query", "format" to "json", "formatversion" to "2",
+                        "prop" to "pageprops", "ppprop" to "wikibase_item", "redirects" to "1",
+                        "titles" to chunk.joinToString("|"),
+                    ),
+                )
+                // Walk the API's renames back to the titles the caller passed.
+                val unNormalize = r.query?.normalized.orEmpty().mapNotNull { n -> n.to?.let { it to n.from } }.toMap()
+                val unRedirect = r.query?.redirects.orEmpty().mapNotNull { n -> n.to?.let { it to n.from } }.toMap()
+                r.query?.pages.orEmpty().forEach { p ->
+                    val t = p.title ?: return@forEach
+                    val viaRedirect = unRedirect[t] ?: t
+                    qidOf[unNormalize[viaRedirect] ?: viaRedirect] = p.pageprops?.wikibaseItem
+                }
+            }
+            val qids = qidOf.values.filterNotNull().distinct()
+            val classes = HashMap<String, MutableList<String>>()
+            for (chunk in qids.chunked(150)) {
+                val query = "SELECT ?item ?classLabel WHERE { VALUES ?item { " +
+                    chunk.joinToString(" ") { "wd:$it" } +
+                    " } ?item wdt:P31 ?class. SERVICE wikibase:label { bd:serviceParam wikibase:language \"en\". } }"
+                service.sparql("https://query.wikidata.org/sparql", query).results?.bindings.orEmpty().forEach { b ->
+                    val q = b["item"]?.value?.substringAfterLast('/') ?: return@forEach
+                    val label = b["classLabel"]?.value ?: return@forEach
+                    classes.getOrPut(q) { mutableListOf() } += label
+                }
+            }
+            titles.associateWith { t -> qidOf[t]?.let { classes[it] }.orEmpty() }
+        }
+
     /** Loads renderable HTML + the summary, returns a combined [ArticleContent]. */
     suspend fun articleContent(lang: String, title: String): ArticleContent? =
         withContext(Dispatchers.IO) {

@@ -15,7 +15,7 @@ enum class Topic(val label: String, val colorArgb: Long) {
     People("People", 0xFFFFB35C),           // Culture.Biography
     History("History", 0xFFE07A5F),         // History_and_Society.History
     Military("Military", 0xFFC75D6A),       // History_and_Society.Military and warfare
-    Places("Places", 0xFFC9A0DC),           // Geography
+    Places("Geography", 0xFFC9A0DC),        // Geography (label differs from Kind.Places on purpose)
     Science("Science", 0xFF7BB8E8),         // STEM.Physics/Chemistry/Space/Earth
     Nature("Nature", 0xFF7FCB8F),           // STEM.Biology, Earth and environment
     Health("Health", 0xFFF08CA8),           // STEM.Medicine & Health
@@ -210,49 +210,117 @@ fun decodeWikiTopics(text: String?): List<Pair<String, Double>> =
         if (i <= 0) null else part.substring(0, i) to (part.substring(i + 1).toDoubleOrNull() ?: 0.0)
     }
 
+/** What sort of article it is (level 2 in "subject > kind"), from Wikidata's "instance of". */
+enum class Kind(val label: String, val colorArgb: Long) {
+    People("People", 0xFFFFB35C),
+    Events("Events", 0xFFE07A5F),
+    Places("Places", 0xFFC9A0DC),
+    Organisations("Organisations", 0xFFE6C84C),
+    Works("Works", 0xFFD97BD3),
+    Things("Things & ideas", 0xFF7BB8E8),
+}
+
+private val KIND_WORDS: List<Pair<Kind, List<String>>> = listOf(
+    Kind.People to listOf("fictional character", "mythological", "deity", "individual animal"),
+    Kind.Events to listOf(
+        "battle", "war", "accident", "incident", "crash", "flood", "disaster", "expedition", "election",
+        "revolt", "rebellion", "debate", "eclipse", "spaceflight", "siege", "hijack", "attack", "shootdown",
+        "conflict", "revolution", "massacre", "terrorism", "campaign", "occurrence", "event",
+        "historical period", "crisis",
+    ),
+    Kind.Places to listOf(
+        "city", "capital", "island", "country", "region", "municipality", "territory", "state", "archipelago",
+        "castle", "site", "building", "palace", "observatory", "airport", "river", "mountain", "town", "village",
+        "atoll", "commune", "province", "settlement", "district", "metropolis", "megacity", "statue",
+    ),
+    Kind.Organisations to listOf(
+        "government", "political faction", "business", "company", "club", "organization", "organisation",
+        "brand", "band", "registry", "enterprise",
+    ),
+    Kind.Works to listOf(
+        "literary work", "written work", "film", "album", "song", "series", "podcast", "painting", "novel",
+        "poem", "musical work", "graphic novel", "video game", "comic", "biography of", "website",
+    ),
+)
+
+/** Kind from Wikidata class labels; anything unrecognised is a thing or idea. */
+fun kindFromClasses(classes: List<String>): Kind {
+    if ("human" in classes || "fictional human" in classes) return Kind.People
+    if (classes.any { "disambiguation" in it }) return Kind.Things
+    val lower = classes.map { it.lowercase() }
+    return KIND_WORDS.firstOrNull { (_, words) -> lower.any { c -> words.any { it in c } } }?.first ?: Kind.Things
+}
+
 /**
- * Category per article id, from the latest Wikipedia topic event for it, falling back
- * to the keyword rules for articles not fetched yet (or offline).
+ * Everything the app knows about an article's place in the categories, from the latest
+ * Wikipedia topic and Wikidata class events, with keyword rules as the fallback for
+ * articles not fetched yet (or offline).
+ *
+ * - subject (level 1): what it is about. A person's subject is their field, never
+ *   "biography" and never just where they lived: Gauss is Mathematics.
+ * - kind: person, event, place, organisation, work, or thing/idea.
+ * - region: where it is or happened, as a tag.
+ * - field: a finer label inside the subject (Physics, Music).
  */
 class TopicResolver(events: List<EventEntity>) {
     private val wiki: Map<String, List<Pair<String, Double>>> =
         events.filter { it.type == EventType.WIKI_TOPICS && it.articleId != null }
             .associate { it.articleId!!.replace('_', ' ') to decodeWikiTopics(it.text) }
+    private val classes: Map<String, List<String>> =
+        events.filter { it.type == EventType.WIKIDATA_CLASSES && it.articleId != null }
+            .associate { e -> e.articleId!!.replace('_', ' ') to e.text.orEmpty().split('|').filter { it.isNotBlank() } }
+
+    private fun key(a: ArticleEntity) = a.id.replace('_', ' ')
 
     fun hasWiki(articleId: String) = articleId.replace('_', ' ') in wiki
 
-    fun topicOf(article: ArticleEntity?): Topic {
-        if (article == null) return Topic.Other
-        return wiki[article.id.replace('_', ' ')]?.let(::topicFromWiki)
-            ?: classifyTopic(article.displayTitle, article.description)
+    fun kindOf(article: ArticleEntity?): Kind =
+        article?.let { classes[key(it)] }?.let(::kindFromClasses) ?: Kind.Things
+
+    /** The scores that decide the subject: no "biography" label, and for people no regions. */
+    private fun subjectScores(article: ArticleEntity): List<Pair<String, Double>>? {
+        val scores = wiki[key(article)] ?: return null
+        val person = kindOf(article) == Kind.People
+        return scores.filter { (t, _) ->
+            !t.startsWith("Culture.Biography") && !(person && t.startsWith("Geography"))
+        }
     }
 
+    /** Level-1 subject. Same as [subjectOf]; kept as the name the rest of the app uses. */
+    fun topicOf(article: ArticleEntity?): Topic = subjectOf(article)
+
+    fun subjectOf(article: ArticleEntity?): Topic {
+        if (article == null) return Topic.Other
+        val scores = subjectScores(article)
+            ?: return classifyTopic(article.displayTitle, article.description).let { if (it == Topic.People) Topic.Other else it }
+        val t = topicFromWiki(scores) ?: return Topic.Other
+        return if (t == Topic.People) Topic.Other else t
+    }
+
+    /** Most specific region Wikipedia gives ("Southern Europe" over "Europe"), or null. */
+    fun regionOf(article: ArticleEntity): String? =
+        wiki[key(article)].orEmpty().map { it.first }.filter { it.startsWith("Geography") }
+            .minByOrNull { if (it.endsWith("*")) 1 else 0 }?.let(::prettyWikiLabel)
+
     /**
-     * Finer label inside the article's category, from the same Wikipedia scores (best
-     * first), never the label that decided the category itself:
-     * - Places: the most specific region ("Southern Europe" over "Europe");
-     * - History, Military, Sports: where it happened (their category is one label, so a
-     *   region is the useful split), else the next field;
-     * - everything else: a more specific label in the same category ("Physics"), else
-     *   the next field ("Music" for a person), else a region.
-     * "General" when Wikipedia gave nothing finer.
+     * Finer field inside the subject, never the label that decided the subject itself:
+     * a region for Geography, History, Military and Sports (single-label subjects), a
+     * more specific label in the subject otherwise ("Physics"), then the next field.
      */
-    fun subtopicOf(article: ArticleEntity): String {
-        val scores = wiki[article.id.replace('_', ' ')] ?: return NOT_LABELLED
-        val topic = topicOf(article)
+    fun fieldOf(article: ArticleEntity): String {
+        val scores = subjectScores(article) ?: return NOT_LABELLED
+        val subject = subjectOf(article)
         val main = chosenWikiLabel(scores)
-        val labels = scores.map { it.first }.filter {
+        val labels = (wiki[key(article)].orEmpty()).map { it.first }.filter {
             it != main && it != "STEM.STEM*" && it != "Culture.Media.Media*" && !it.startsWith("Culture.Biography")
         }
-        val regions = labels.filter { it.startsWith("Geography") }
-            // A specific region beats its continent-wide label ("Europe*").
-            .sortedBy { if (it.endsWith("*")) 1 else 0 }
+        val regions = labels.filter { it.startsWith("Geography") }.sortedBy { if (it.endsWith("*")) 1 else 0 }
         val fields = labels.filter { !it.startsWith("Geography") }
-        val pick = when (topic) {
+        val pick = when (subject) {
             Topic.Places -> (listOfNotNull(main) + regions).filter { it.startsWith("Geography") }
                 .minByOrNull { if (it.endsWith("*")) 1 else 0 }
             in SPLIT_BY_REGION -> regions.firstOrNull() ?: fields.firstOrNull()
-            else -> fields.firstOrNull { wikiTopicToTopic(it) == topic }
+            else -> fields.firstOrNull { wikiTopicToTopic(it) == subject }
                 ?: fields.firstOrNull() ?: regions.firstOrNull()
         }
         return pick?.let(::prettyWikiLabel) ?: "General"

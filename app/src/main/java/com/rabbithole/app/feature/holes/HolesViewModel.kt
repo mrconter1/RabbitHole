@@ -59,6 +59,6 @@ class HolesViewModel(
         // Sorts old "A -> B" history into link taps vs search jumps; a no-op once done.
         viewModelScope.launch { runCatching { classifier.classifyPending() } }
         // Wikipedia's topic labels for any article that has none yet.
-        viewModelScope.launch { runCatching { topicFetcher.fetchMissing() } }
+        viewModelScope.launch { runCatching { topicFetcher.fetchMissing(); topicFetcher.fetchMissingClasses() } }
     }
 }

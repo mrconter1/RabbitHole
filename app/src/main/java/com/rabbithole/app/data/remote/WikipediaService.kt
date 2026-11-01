@@ -3,7 +3,10 @@ package com.rabbithole.app.data.remote
 import com.rabbithole.app.data.remote.model.FeaturedFeedDto
 import com.rabbithole.app.data.remote.model.GenSearchResponseDto
 import com.rabbithole.app.data.remote.model.LinkQueryResponseDto
+import com.rabbithole.app.data.remote.model.SparqlResponseDto
 import com.rabbithole.app.data.remote.model.SummaryDto
+import retrofit2.http.Field
+import retrofit2.http.FormUrlEncoded
 import com.rabbithole.app.data.remote.model.TopicRequestDto
 import com.rabbithole.app.data.remote.model.TopicResponseDto
 import retrofit2.http.Body
@@ -41,6 +44,14 @@ interface WikipediaService {
 
     @GET
     suspend fun linkQuery(@Url url: String, @QueryMap params: Map<String, String>): LinkQueryResponseDto
+
+    @FormUrlEncoded
+    @POST
+    suspend fun sparql(
+        @Url url: String,
+        @Field("query") query: String,
+        @Field("format") format: String = "json",
+    ): SparqlResponseDto
 
     @POST
     suspend fun topics(@Url url: String, @Body body: TopicRequestDto): TopicResponseDto

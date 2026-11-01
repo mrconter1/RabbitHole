@@ -99,6 +99,7 @@ data class TitleMapDto(
 @JsonClass(generateAdapter = true)
 data class LinkPageDto(
     @Json(name = "title") val title: String? = null,
+    @Json(name = "pageprops") val pageprops: PagePropsDto? = null,
     @Json(name = "links") val links: List<TitleDto>? = null,
     @Json(name = "redirects") val redirects: List<TitleDto>? = null,
 )
@@ -131,4 +132,26 @@ data class TopicPredictionDto(
 data class TopicScoreDto(
     @Json(name = "topic") val topic: String? = null,
     @Json(name = "score") val score: Double? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class PagePropsDto(
+    @Json(name = "wikibase_item") val wikibaseItem: String? = null,
+)
+
+// ---- Wikidata query service (SPARQL), for "instance of" class labels ----
+
+@JsonClass(generateAdapter = true)
+data class SparqlResponseDto(
+    @Json(name = "results") val results: SparqlResultsDto? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class SparqlResultsDto(
+    @Json(name = "bindings") val bindings: List<Map<String, SparqlValueDto>>? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class SparqlValueDto(
+    @Json(name = "value") val value: String? = null,
 )
