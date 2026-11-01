@@ -65,3 +65,37 @@ data class GenSearchPageDto(
     @Json(name = "description") val description: String? = null,
     @Json(name = "thumbnail") val thumbnail: ImageDto? = null,
 )
+
+// ---- Link check (Action API, prop=links with pltitles, or prop=redirects) ----
+
+@JsonClass(generateAdapter = true)
+data class LinkQueryResponseDto(
+    @Json(name = "query") val query: LinkQueryDto? = null,
+    /** Continuation parameters to send with the next request, if the result is partial. */
+    @Json(name = "continue") val cont: Map<String, String>? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class LinkQueryDto(
+    @Json(name = "normalized") val normalized: List<TitleMapDto>? = null,
+    @Json(name = "redirects") val redirects: List<TitleMapDto>? = null,
+    @Json(name = "pages") val pages: List<LinkPageDto>? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class TitleMapDto(
+    @Json(name = "from") val from: String? = null,
+    @Json(name = "to") val to: String? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class LinkPageDto(
+    @Json(name = "title") val title: String? = null,
+    @Json(name = "links") val links: List<TitleDto>? = null,
+    @Json(name = "redirects") val redirects: List<TitleDto>? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class TitleDto(
+    @Json(name = "title") val title: String? = null,
+)

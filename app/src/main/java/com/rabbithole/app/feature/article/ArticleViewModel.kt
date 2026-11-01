@@ -55,7 +55,8 @@ class ArticleViewModel(
     private val _state = MutableStateFlow(ArticleUiState())
     val state: StateFlow<ArticleUiState> = _state.asStateFlow()
 
-    val articleId get() = "$lang:$title"
+    // Canonical form (spaces, not underscores) so it matches the id stored for the article.
+    val articleId get() = "$lang:${title.replace('_', ' ')}"
 
     private var settings: AppSettings = AppSettings()
 

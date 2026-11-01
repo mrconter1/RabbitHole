@@ -74,6 +74,9 @@ interface EventDao {
     @Query("SELECT * FROM events ORDER BY at, id")
     suspend fun getAll(): List<EventEntity>
 
+    @Query("SELECT * FROM events ORDER BY at, id")
+    fun observeAll(): Flow<List<EventEntity>>
+
     @Query("DELETE FROM events")
     suspend fun deleteAll()
 }

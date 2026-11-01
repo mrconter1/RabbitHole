@@ -2,9 +2,11 @@ package com.rabbithole.app.data.remote
 
 import com.rabbithole.app.data.remote.model.FeaturedFeedDto
 import com.rabbithole.app.data.remote.model.GenSearchResponseDto
+import com.rabbithole.app.data.remote.model.LinkQueryResponseDto
 import com.rabbithole.app.data.remote.model.SummaryDto
 import retrofit2.http.GET
 import retrofit2.http.Query
+import retrofit2.http.QueryMap
 import retrofit2.http.Url
 
 /**
@@ -28,4 +30,7 @@ interface WikipediaService {
         @Query("gsrsearch") query: String,
         @Query("gsrlimit") limit: Int,
     ): GenSearchResponseDto
+
+    @GET
+    suspend fun linkQuery(@Url url: String, @QueryMap params: Map<String, String>): LinkQueryResponseDto
 }

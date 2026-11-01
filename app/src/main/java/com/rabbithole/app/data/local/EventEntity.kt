@@ -52,6 +52,7 @@ object EventType {
     const val HOME = "home"
     const val LEGACY_SESSION = "legacy_session" // backfilled from reading_sessions: at = start, text = end, value = engaged ms
     const val LEGACY_EDGE = "legacy_edge"       // backfilled from graph_edges (link or search unknown)
+    const val LEGACY_EDGE_KIND = "legacy_edge_kind" // verdict on a legacy edge: articleId/fromArticleId as in it, text = link|search
 }
 
 /** How an article was opened. */

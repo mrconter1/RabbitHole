@@ -5,6 +5,7 @@ import com.rabbithole.app.data.local.EventEntity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 
 /**
@@ -32,5 +33,17 @@ class EventLog(private val dao: EventDao) {
         scope.launch { dao.insert(event) }
     }
 
+    /** Like [log], but returns once the row is written (for callers that read it back). */
+    suspend fun append(type: String, articleId: String? = null, fromArticleId: String? = null, text: String? = null) {
+        dao.insert(
+            EventEntity(
+                at = System.currentTimeMillis(), type = type, articleId = articleId,
+                fromArticleId = fromArticleId, text = text,
+            )
+        )
+    }
+
     suspend fun all(): List<EventEntity> = dao.getAll()
+
+    fun observeAll(): Flow<List<EventEntity>> = dao.observeAll()
 }

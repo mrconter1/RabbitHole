@@ -72,6 +72,57 @@ class WikipediaRepository(private val service: WikipediaService) {
             }.getOrElse { emptyList() }
         }
 
+    /**
+     * Which of [targets] each of [sources] links to, as (source, target) title pairs using
+     * the titles exactly as passed in. Batched 50x50 per request (the API maximum).
+     * Throws on network failure so callers can retry later rather than record a wrong answer.
+     */
+    suspend fun linksBetween(
+        lang: String,
+        sources: Collection<String>,
+        targets: Collection<String>,
+    ): Set<Pair<String, String>> = withContext(Dispatchers.IO) {
+        val found = HashSet<Pair<String, String>>()
+        val wantedTargets = targets.associateBy { it.replace('_', ' ') }
+        for (sourceChunk in sources.distinct().chunked(50)) {
+            for (targetChunk in targets.distinct().chunked(50)) {
+                val params = mapOf(
+                    "action" to "query", "format" to "json", "formatversion" to "2",
+                    "prop" to "links", "pllimit" to "max",
+                    "titles" to sourceChunk.joinToString("|"),
+                    "pltitles" to targetChunk.joinToString("|"),
+                )
+                var cont: Map<String, String> = emptyMap()
+                do {
+                    val r = service.linkQuery("${base(lang)}/w/api.php", params + cont)
+                    // Map the API's normalized titles back to what the caller passed.
+                    val back = r.query?.normalized.orEmpty()
+                        .mapNotNull { n -> n.to?.let { to -> n.from?.let { to to it } } }.toMap()
+                    r.query?.pages.orEmpty().forEach { page ->
+                        val src = page.title?.let { back[it] ?: it } ?: return@forEach
+                        page.links.orEmpty().forEach { l ->
+                            val t = l.title ?: return@forEach
+                            found += src to (wantedTargets[t] ?: t)
+                        }
+                    }
+                    cont = r.cont.orEmpty()
+                } while (cont.isNotEmpty())
+            }
+        }
+        found
+    }
+
+    /** Titles that redirect to [title] (a link may point at one of these instead). */
+    suspend fun redirectsTo(lang: String, title: String): List<String> = withContext(Dispatchers.IO) {
+        val params = mapOf(
+            "action" to "query", "format" to "json", "formatversion" to "2",
+            "prop" to "redirects", "rdlimit" to "max", "redirects" to "1", "titles" to title,
+        )
+        val r = service.linkQuery("${base(lang)}/w/api.php", params)
+        r.query?.pages.orEmpty().flatMap { p -> p.redirects.orEmpty().mapNotNull { it.title } } +
+            r.query?.redirects.orEmpty().mapNotNull { it.from }
+    }
+
     /** Loads renderable HTML + the summary, returns a combined [ArticleContent]. */
     suspend fun articleContent(lang: String, title: String): ArticleContent? =
         withContext(Dispatchers.IO) {

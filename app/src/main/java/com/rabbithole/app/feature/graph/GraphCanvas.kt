@@ -39,6 +39,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -50,6 +51,13 @@ import androidx.compose.ui.geometry.lerp
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.input.pointer.util.VelocityTracker
@@ -58,12 +66,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import coil.compose.SubcomposeAsyncImage
-import com.rabbithole.app.di.containerFactory
-import com.rabbithole.app.di.rememberContainer
 import com.rabbithole.app.ui.common.isSvgDerived
 import com.rabbithole.app.ui.common.upscaleWikiThumb
 import kotlinx.coroutines.Job
@@ -77,32 +81,35 @@ import kotlin.math.ln
 import kotlin.math.log2
 import kotlin.math.pow
 
+/** Far zoom-out limit; low enough that any hole fits on screen. */
+private const val MIN_SCALE = 0.05f
+
+/**
+ * Pan/zoomable drawing of one rabbit hole (see [layoutHole]). Tap a node to open the
+ * article, long-press for its reading stats. Nodes that also appear in other holes
+ * carry a "+N" badge.
+ */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun GraphScreen(
+fun GraphCanvas(
+    graph: GraphModel,
     onOpenArticle: (lang: String, title: String) -> Unit,
     onOpenDetail: (articleId: String) -> Unit,
+    modifier: Modifier = Modifier,
+    /**
+     * Map mode: when set, nodes are painted straight onto the canvas (no per-node
+     * composables or images, so hundreds of nodes pan smoothly) and a tap on a node
+     * calls this instead of opening the article.
+     */
+    onMapNodeTap: ((GraphNode) -> Unit)? = null,
 ) {
-    val container = rememberContainer()
-    val vm: GraphViewModel = viewModel(
-        factory = containerFactory(container) { GraphViewModel(it.readingRepository) },
-    )
-    val graph by vm.graph.collectAsStateWithLifecycle()
-
-    if (graph.nodes.isEmpty()) {
-        Box(Modifier.fillMaxSize(), Alignment.Center) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("Your graph is empty", style = MaterialTheme.typography.titleLarge)
-                Text(
-                    "Read some articles and follow links to grow your map.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 8.dp),
-                )
-            }
-        }
-        return
-    }
+    if (graph.nodes.isEmpty()) return
+    val mapMode = onMapNodeTap != null
+    val currentGraph by rememberUpdatedState(graph)
+    val currentMapTap by rememberUpdatedState(onMapNodeTap)
+    val textMeasurer = rememberTextMeasurer()
+    val bridgeColor = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.7f)
+    val labelColor = MaterialTheme.colorScheme.onSurface
 
     var scale by remember { mutableFloatStateOf(1f) }
     var pan by remember { mutableStateOf(Offset.Zero) }
@@ -118,13 +125,13 @@ fun GraphScreen(
     val gridMajorColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f)
 
     BoxWithConstraints(
-        Modifier
+        modifier
             .fillMaxSize()
             .pointerInput(Unit) {
                 // Zoom anchored at [centroid] so content under the fingers stays put.
                 // Zoom-in is unbounded by design; only far zoom-out is clamped.
                 fun zoomAnchored(centroid: Offset, factor: Float) {
-                    val newScale = (scale * factor).coerceAtLeast(0.1f)
+                    val newScale = (scale * factor).coerceAtLeast(MIN_SCALE)
                     val z = newScale / scale
                     val center = Offset(size.width / 2f, size.height / 2f)
                     pan = (centroid - center) * (1f - z) + pan * z
@@ -141,7 +148,7 @@ fun GraphScreen(
                         val center = Offset(size.width / 2f, size.height / 2f)
                         animate(0f, 1f, animationSpec = tween(300, easing = FastOutSlowInEasing)) { t, _ ->
                             val f = factor.toDouble().pow(t.toDouble()).toFloat()
-                            val newScale = (startScale * f).coerceAtLeast(0.1f)
+                            val newScale = (startScale * f).coerceAtLeast(MIN_SCALE)
                             val z = newScale / startScale
                             pan = (anchor - center) * (1f - z) + startPan * z
                             scale = newScale
@@ -241,6 +248,15 @@ fun GraphScreen(
                             // Remember the tap so a quick second press starts one-finger zoom.
                             lastTapMs = lastEventMs
                             lastTapPos = down.position
+                            currentMapTap?.let { tap ->
+                                // Hit-test in world space; generous slop so small nodes are easy to hit.
+                                val wx = (down.position.x - size.width / 2f - pan.x) / scale
+                                val wy = (down.position.y - size.height / 2f - pan.y) / scale
+                                currentGraph.nodes
+                                    .filter { hypot(it.x - wx, it.y - wy) <= it.radius + 24f / scale }
+                                    .minByOrNull { hypot(it.x - wx, it.y - wy) }
+                                    ?.let(tap)
+                            }
                         }
                         // Two-finger tap: quick, no movement -> animated zoom OUT one level.
                         multiTouch && !moved && duration < 300 -> {
@@ -282,7 +298,7 @@ fun GraphScreen(
             val graphW = (maxX - minX).coerceAtLeast(1f)
             val graphH = (maxY - minY).coerceAtLeast(1f)
             val fit = minOf(viewportW * 0.82f / graphW, viewportH * 0.82f / graphH)
-                .coerceIn(0.25f, 1.6f)
+                .coerceIn(MIN_SCALE, 1.6f)
             val gCenterX = (minX + maxX) / 2f
             val gCenterY = (minY + maxY) / 2f
             return fit to Offset(-gCenterX * fit, -gCenterY * fit)
@@ -340,6 +356,15 @@ fun GraphScreen(
             graph.edges.forEach { e ->
                 val a = nodeById[e.fromId] ?: return@forEach
                 val b = nodeById[e.toId] ?: return@forEach
+                if (e.bridge) {
+                    // Same article in two holes: a quiet dashed line, no direction.
+                    drawLine(
+                        bridgeColor, Offset(sx(a.x), sy(a.y)), Offset(sx(b.x), sy(b.y)),
+                        strokeWidth = (2f * scale).coerceIn(1.5f, 6f),
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 10f)),
+                    )
+                    return@forEach
+                }
                 val start = Offset(sx(a.x), sy(a.y))
                 val end = Offset(sx(b.x), sy(b.y))
                 val delta = end - start
@@ -367,9 +392,33 @@ fun GraphScreen(
                 }
                 drawPath(head, edgeArrowColor)
             }
+
+            if (mapMode) {
+                graph.nodes.forEach { node ->
+                    val c = Offset(sx(node.x), sy(node.y))
+                    val r = node.radius * scale
+                    if (c.x < -r - 200f || c.x > size.width + r + 200f ||
+                        c.y < -r - 60f || c.y > size.height + r + 60f) return@forEach
+                    val topicColor = Color(node.topic.colorArgb)
+                    drawCircle(topicColor.copy(alpha = 0.35f), r, c)
+                    drawCircle(topicColor, r, c, style = Stroke(width = (2.5f * scale).coerceIn(1.5f, 5f)))
+                    if (node.otherHoles > 0) drawCircle(bridgeColor, r * 0.28f, c)
+                    // Labels only once they are big enough to read.
+                    if (r > 26f) {
+                        val layout = textMeasurer.measure(
+                            node.title,
+                            style = TextStyle(color = labelColor, fontSize = (r * 0.22f).coerceIn(9.dp.toPx(), 16.dp.toPx()).toSp()),
+                            overflow = TextOverflow.Ellipsis,
+                            maxLines = 2,
+                            constraints = Constraints(maxWidth = (r * 3.2f).toInt().coerceAtLeast(1)),
+                        )
+                        drawText(layout, topLeft = Offset(c.x - layout.size.width / 2f, c.y + r + 4f))
+                    }
+                }
+            }
         }
 
-        graph.nodes.forEach { node ->
+        if (!mapMode) graph.nodes.forEach { node ->
             val radiusPx = node.radius * scale
             val diameterDp = with(density) { (radiusPx * 2).toDp() }
             val leftDp = with(density) { (sx(node.x) - radiusPx).toDp() }
@@ -387,13 +436,13 @@ fun GraphScreen(
                     .border(2.dp, topicColor.copy(alpha = 0.85f), CircleShape)
                     .combinedClickable(
                         onClick = {
-                            // Node id is "lang:title" - open the article itself.
-                            val sep = node.id.indexOf(':')
+                            // Article id is "lang:title" - open the article itself.
+                            val sep = node.articleId.indexOf(':')
                             if (sep > 0) {
-                                onOpenArticle(node.id.take(sep), node.id.substring(sep + 1))
+                                onOpenArticle(node.articleId.take(sep), node.articleId.substring(sep + 1))
                             }
                         },
-                        onLongClick = { onOpenDetail(node.id) },
+                        onLongClick = { onOpenDetail(node.articleId) },
                     ),
                 contentAlignment = Alignment.Center,
             ) {
@@ -402,7 +451,7 @@ fun GraphScreen(
                     // Try a hi-res rendition first; Wikimedia rejects some widths per
                     // file, so fall back to the stored (always valid) thumb on error.
                     SubcomposeAsyncImage(
-                        model = upscaleWikiThumb(node.thumbnailUrl, 960),
+                        model = upscaleWikiThumb(node.thumbnailUrl, 320),
                         contentDescription = node.title,
                         modifier = Modifier
                             .fillMaxSize()
@@ -448,6 +497,23 @@ fun GraphScreen(
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(horizontal = 2.dp),
+                    )
+                }
+            }
+            if (node.otherHoles > 0) {
+                val badgeLeft = with(density) { (sx(node.x) + radiusPx * 0.55f).toDp() }
+                val badgeTop = with(density) { (sy(node.y) - radiusPx * 1.05f).toDp() }
+                Box(
+                    Modifier
+                        .offset(x = badgeLeft, y = badgeTop)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(MaterialTheme.colorScheme.primary)
+                        .padding(horizontal = 6.dp, vertical = 1.dp),
+                ) {
+                    Text(
+                        "+${node.otherHoles}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onPrimary,
                     )
                 }
             }

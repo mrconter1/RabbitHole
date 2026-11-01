@@ -11,6 +11,7 @@ object Routes {
     // article/{lang}/{title}?from={fromId}&via={via}; via is one of data.local.Via
     const val ARTICLE = "article/{lang}/{title}?from={from}&via={via}"
     const val ARTICLE_DETAIL = "detail/{articleId}"
+    const val HOLE = "hole/{key}"
 
     fun article(lang: String, title: String, fromId: String? = null, via: String): String {
         val t = Uri.encode(title)
@@ -19,12 +20,14 @@ object Routes {
     }
 
     fun detail(articleId: String): String = "detail/${Uri.encode(articleId)}"
+
+    fun hole(key: Long): String = "hole/$key"
 }
 
 /** Top-level destinations shown in the bottom navigation bar. */
 enum class TopLevel(val route: String, val label: String) {
     Home(Routes.HOME, "Home"),
-    Graph(Routes.GRAPH, "Graph"),
+    Graph(Routes.GRAPH, "Holes"),
     Stats(Routes.STATS, "Stats"),
     Settings(Routes.SETTINGS, "Settings"),
 }

@@ -32,7 +32,8 @@ import com.rabbithole.app.data.local.Via
 import com.rabbithole.app.di.rememberContainer
 import com.rabbithole.app.feature.article.ArticleScreen
 import com.rabbithole.app.feature.detail.ArticleDetailScreen
-import com.rabbithole.app.feature.graph.GraphScreen
+import com.rabbithole.app.feature.holes.HoleDetailScreen
+import com.rabbithole.app.feature.holes.HolesScreen
 import com.rabbithole.app.feature.home.HomeScreen
 import com.rabbithole.app.feature.settings.SettingsScreen
 import com.rabbithole.app.feature.stats.StatsScreen
@@ -108,14 +109,25 @@ fun RabbitApp() {
             }
             composable(Routes.GRAPH) {
                 Box(Modifier.padding(padding)) {
-                    GraphScreen(
-                        onOpenArticle = { lang, title ->
-                            history.onForwardNavigation()
-                            navController.navigate(Routes.article(lang, title, null, Via.GRAPH))
-                        },
+                    HolesScreen(
+                        onOpenHole = { key -> navController.navigate(Routes.hole(key)) },
                         onOpenDetail = { id -> navController.navigate(Routes.detail(id)) },
                     )
                 }
+            }
+            composable(
+                route = Routes.HOLE,
+                arguments = listOf(navArgument("key") { type = NavType.LongType }),
+            ) { entry ->
+                HoleDetailScreen(
+                    holeKey = entry.arguments?.getLong("key") ?: return@composable,
+                    onBack = { navController.popBackStack() },
+                    onOpenArticle = { lang, title ->
+                        history.onForwardNavigation()
+                        navController.navigate(Routes.article(lang, title, null, Via.GRAPH))
+                    },
+                    onOpenDetail = { id -> navController.navigate(Routes.detail(id)) },
+                )
             }
             composable(Routes.STATS) { Box(Modifier.padding(padding)) { StatsScreen() } }
             composable(Routes.SETTINGS) { Box(Modifier.padding(padding)) { SettingsScreen() } }
