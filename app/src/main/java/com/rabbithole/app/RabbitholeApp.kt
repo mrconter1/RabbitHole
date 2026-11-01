@@ -6,6 +6,9 @@ import coil.ImageLoaderFactory
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ProcessLifecycleOwner
+import androidx.lifecycle.lifecycleScope
+import com.rabbithole.app.data.remote.stripHtml
+import kotlinx.coroutines.launch
 import com.rabbithole.app.data.local.EventType
 import com.rabbithole.app.di.AppContainer
 
@@ -16,6 +19,9 @@ class RabbitholeApp : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
+        ProcessLifecycleOwner.get().lifecycleScope.launch {
+            runCatching { container.readingRepository.decodeStoredTitles { it.stripHtml() } }
+        }
         // Whole-app foreground/background, independent of which screen is showing.
         ProcessLifecycleOwner.get().lifecycle.addObserver(LifecycleEventObserver { _, event ->
             when (event) {

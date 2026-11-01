@@ -99,6 +99,19 @@ class ReadingRepository(
     fun observeTotalEngagedMs(): Flow<Long> = articleDao.observeTotalEngagedMs()
     fun observeTotalWords(): Flow<Long> = articleDao.observeTotalWords()
 
+    /**
+     * Repairs display titles saved before entities were decoded ("Goldbach&#039;s
+     * conjecture"). Idempotent; only rows that still contain an entity are touched.
+     */
+    suspend fun decodeStoredTitles(decode: (String) -> String): Int {
+        var fixed = 0
+        allArticles().filter { Regex("&#?[A-Za-z0-9]+;").containsMatchIn(it.displayTitle) }.forEach { a ->
+            val clean = decode(a.displayTitle)
+            if (clean != a.displayTitle) { articleDao.updateDisplayTitle(a.id, clean); fixed++ }
+        }
+        return fixed
+    }
+
     suspend fun saveScrollProgress(articleId: String, progress: Float) =
         articleDao.updateScrollProgress(articleId, progress.coerceIn(0f, 1f))
 

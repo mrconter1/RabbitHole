@@ -32,6 +32,9 @@ interface ArticleDao {
     @Query("SELECT COALESCE(SUM(wordCount), 0) FROM articles")
     fun observeTotalWords(): Flow<Long>
 
+    @Query("UPDATE articles SET displayTitle = :displayTitle WHERE id = :id")
+    suspend fun updateDisplayTitle(id: String, displayTitle: String)
+
     @Query("UPDATE articles SET scrollProgress = :progress WHERE id = :id")
     suspend fun updateScrollProgress(id: String, progress: Float)
 

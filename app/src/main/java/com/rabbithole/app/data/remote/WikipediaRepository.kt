@@ -5,6 +5,7 @@ import com.rabbithole.app.data.remote.model.TopicRequestDto
 import com.rabbithole.app.domain.ArticleContent
 import com.rabbithole.app.domain.ArticleSummary
 import com.rabbithole.app.domain.SearchResult
+import androidx.core.text.HtmlCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -269,4 +270,6 @@ private fun SummaryDto.toSummary(lang: String): ArticleSummary? {
     )
 }
 
-private fun String.stripHtml(): String = replace(Regex("<[^>]+>"), "")
+/** Plain text from Wikipedia's HTML display title: tags removed and entities decoded (&#039; -> '). */
+fun String.stripHtml(): String =
+    HtmlCompat.fromHtml(this, HtmlCompat.FROM_HTML_MODE_LEGACY).toString().trim()
