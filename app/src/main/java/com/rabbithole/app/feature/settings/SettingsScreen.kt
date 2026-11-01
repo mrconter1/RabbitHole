@@ -82,6 +82,11 @@ fun SettingsScreen() {
                 s.avgWpm.toFloat(), 120f..400f,
                 steps = 27,
             ) { vm.setAvgWpm(it.toInt()) }
+            SliderRow(
+                "Pause reading clock after ${s.idleTimeoutSec} s idle",
+                s.idleTimeoutSec.toFloat(), 15f..300f,
+                steps = 18, // 15 s increments
+            ) { vm.setIdleTimeoutSec(it.toInt()) }
         }
 
         SettingGroup("Data") {

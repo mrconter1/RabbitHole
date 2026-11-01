@@ -76,6 +76,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.ui.unit.sp
+import com.rabbithole.app.data.settings.DEFAULT_IDLE_TIMEOUT_SEC
 import com.rabbithole.app.di.containerFactory
 import com.rabbithole.app.di.rememberContainer
 import com.rabbithole.app.ui.common.ArticleThumb
@@ -83,6 +84,7 @@ import com.rabbithole.app.ui.common.FloatingScrollbar
 import com.rabbithole.app.ui.common.SearchOverlay
 import com.rabbithole.app.ui.common.formatDuration
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -142,12 +144,15 @@ fun ArticleScreen(
     // and after an app restart the ViewModel reload seeds it from the database.
     controller.restoreProgress = { vm.currentScrollProgress }
 
-    // Also pause the clock after 30s with no touch/scroll, so leaving the article open
-    // and unattended doesn't keep racking up engaged time. Any activity resumes it.
-    LaunchedEffect(activityTick) {
+    // Also pause the clock after the configured idle time (default 60s) with no
+    // touch/scroll, so leaving the article open and unattended doesn't keep racking up
+    // engaged time. Any activity resumes it.
+    val idleTimeoutFlow = remember { container.settingsRepository.settings.map { it.idleTimeoutSec } }
+    val idleTimeoutSec by idleTimeoutFlow.collectAsStateWithLifecycle(initialValue = DEFAULT_IDLE_TIMEOUT_SEC)
+    LaunchedEffect(activityTick, idleTimeoutSec) {
         vm.onScreenResumed()
         idlePaused = false
-        delay(30_000)
+        delay(idleTimeoutSec * 1_000L)
         vm.onScreenPaused()
         idlePaused = true
     }

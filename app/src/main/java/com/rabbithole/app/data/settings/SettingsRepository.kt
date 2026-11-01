@@ -23,8 +23,12 @@ data class AppSettings(
     val uiLang: String = "en",
     val homeLang: String = "en",
     val avgWpm: Int = 220,
+    /** Seconds without touch/scroll before the reading clock pauses. */
+    val idleTimeoutSec: Int = DEFAULT_IDLE_TIMEOUT_SEC,
     val debugMode: Boolean = false,
 )
+
+const val DEFAULT_IDLE_TIMEOUT_SEC = 60
 
 class SettingsRepository(private val context: Context) {
 
@@ -36,6 +40,7 @@ class SettingsRepository(private val context: Context) {
         val uiLang = stringPreferencesKey("ui_lang")
         val homeLang = stringPreferencesKey("home_lang")
         val avgWpm = intPreferencesKey("avg_wpm")
+        val idleTimeoutSec = intPreferencesKey("idle_timeout_sec")
         val debugMode = booleanPreferencesKey("debug_mode")
     }
 
@@ -48,6 +53,7 @@ class SettingsRepository(private val context: Context) {
             uiLang = p[Keys.uiLang] ?: "en",
             homeLang = p[Keys.homeLang] ?: "en",
             avgWpm = p[Keys.avgWpm] ?: 220,
+            idleTimeoutSec = p[Keys.idleTimeoutSec] ?: DEFAULT_IDLE_TIMEOUT_SEC,
             debugMode = p[Keys.debugMode] ?: false,
         )
     }
@@ -59,5 +65,6 @@ class SettingsRepository(private val context: Context) {
     suspend fun setUiLang(v: String) = context.dataStore.edit { it[Keys.uiLang] = v }
     suspend fun setHomeLang(v: String) = context.dataStore.edit { it[Keys.homeLang] = v }
     suspend fun setAvgWpm(v: Int) = context.dataStore.edit { it[Keys.avgWpm] = v }
+    suspend fun setIdleTimeoutSec(v: Int) = context.dataStore.edit { it[Keys.idleTimeoutSec] = v }
     suspend fun setDebugMode(v: Boolean) = context.dataStore.edit { it[Keys.debugMode] = v }
 }

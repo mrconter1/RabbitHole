@@ -25,6 +25,7 @@ class SettingsViewModel(
     fun setUiLang(v: String) = viewModelScope.launch { repo.setUiLang(v) }
     fun setHomeLang(v: String) = viewModelScope.launch { repo.setHomeLang(v) }
     fun setAvgWpm(v: Int) = viewModelScope.launch { repo.setAvgWpm(v) }
+    fun setIdleTimeoutSec(v: Int) = viewModelScope.launch { repo.setIdleTimeoutSec(v) }
     fun setDebugMode(v: Boolean) = viewModelScope.launch { repo.setDebugMode(v) }
 
     /** Deletes all reading history, sessions, and the graph. */
