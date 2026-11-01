@@ -54,6 +54,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Constraints
@@ -394,6 +395,20 @@ fun GraphCanvas(
             }
 
             if (mapMode) {
+                // Topic section headings, scaled with the map like everything else.
+                graph.labels.forEach { label ->
+                    val fontPx = 150f * scale
+                    if (fontPx < 6f) return@forEach
+                    val layout = textMeasurer.measure(
+                        label.text,
+                        style = TextStyle(
+                            color = Color(label.colorArgb),
+                            fontSize = fontPx.toSp(),
+                            fontWeight = FontWeight.Bold,
+                        ),
+                    )
+                    drawText(layout, topLeft = Offset(sx(label.x), sy(label.y)))
+                }
                 graph.nodes.forEach { node ->
                     val c = Offset(sx(node.x), sy(node.y))
                     val r = node.radius * scale
