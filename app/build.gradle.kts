@@ -1,3 +1,6 @@
+import java.io.FileInputStream
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -6,12 +9,20 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
+// Release signing credentials live outside version control (see .gitignore).
+val keystorePropertiesFile = rootProject.file("keystore.properties")
+val keystoreProperties = Properties().apply {
+    if (keystorePropertiesFile.exists()) load(FileInputStream(keystorePropertiesFile))
+}
+
 android {
+    // Code namespace stays com.rabbithole.app; the published application id below
+    // is the Play Store identity and is permanent once uploaded.
     namespace = "com.rabbithole.app"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.rabbithole.app"
+        applicationId = "se.lindahl.rabbithole"
         minSdk = 26
         targetSdk = 35
         versionCode = 1
@@ -19,9 +30,21 @@ android {
         vectorDrawables { useSupportLibrary = true }
     }
 
+    signingConfigs {
+        create("release") {
+            if (keystorePropertiesFile.exists()) {
+                storeFile = file(keystoreProperties["storeFile"] as String)
+                storePassword = keystoreProperties["storePassword"] as String
+                keyAlias = keystoreProperties["keyAlias"] as String
+                keyPassword = keystoreProperties["keyPassword"] as String
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("release")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

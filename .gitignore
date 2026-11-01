@@ -10,3 +10,8 @@ build/
 local.properties
 *.apk
 *.aab
+
+# Release signing - never commit
+keystore.properties
+keystore/
+*.jks

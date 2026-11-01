@@ -18,7 +18,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 $root = $PSScriptRoot
-$pkg  = "com.rabbithole.app"
+$pkg  = "se.lindahl.rabbithole"
 
 # Android Studio's bundled JDK (no system Java required).
 $jbr = "C:\Program Files\Android\Android Studio\jbr"
@@ -34,7 +34,8 @@ function Get-ConnectedDevice {
 
 # --- Build ---
 Write-Host "Building debug APK..." -ForegroundColor Cyan
-& "$root\gradlew.bat" :app:assembleDebug --console=plain
+# -p so the build works no matter which directory the script is started from.
+& "$root\gradlew.bat" -p $root :app:assembleDebug --console=plain
 if ($LASTEXITCODE -ne 0) { throw "Gradle build failed (exit $LASTEXITCODE)" }
 
 $apk = Join-Path $root "app\build\outputs\apk\debug\app-debug.apk"
@@ -59,13 +60,18 @@ if (-not $device) {
 # --- Install ---
 if ($device) {
     Write-Host "Installing on $device ..." -ForegroundColor Cyan
+    # -r updates in place and keeps the app's data. If the signing key differs from
+    # the installed copy, adb refuses (INSTALL_FAILED_UPDATE_INCOMPATIBLE) rather than
+    # wiping anything; never "fix" that with an uninstall - back up the data first.
     & $adb -s $device install -r $apk
     if ($LASTEXITCODE -ne 0) { throw "adb install failed (exit $LASTEXITCODE)" }
     if (-not $NoLaunch) {
         & $adb -s $device shell am force-stop $pkg
         # NOTE: use `am start`, NOT `adb shell monkey`. Monkey is the UI-exerciser tool
         # and can inject device-state events (e.g. toggling auto-rotate) as side effects.
-        & $adb -s $device shell am start -n "$pkg/.MainActivity" | Out-Null
+        # The activity class keeps the code namespace (com.rabbithole.app) while the
+        # installed package id is se.lindahl.rabbithole, so spell out the full component.
+        & $adb -s $device shell am start -n "$pkg/com.rabbithole.app.MainActivity" | Out-Null
     }
     Write-Host "Installed on $device." -ForegroundColor Green
 } else {
