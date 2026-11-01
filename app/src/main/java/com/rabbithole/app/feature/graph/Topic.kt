@@ -187,13 +187,18 @@ private fun wikiTopicToTopic(t: String): Topic = when {
  * is a generic one and a specific label scores at least 35% as high - so Lightning stays
  * Science, but Kidney stone disease ("STEM", then "Medicine & Health") becomes Health.
  */
-fun topicFromWiki(scores: List<Pair<String, Double>>): Topic? {
+fun topicFromWiki(scores: List<Pair<String, Double>>): Topic? = chosenWikiLabel(scores)?.let(::wikiTopicToTopic)
+
+/** The Wikipedia label that decided the category (see [topicFromWiki]). */
+private fun chosenWikiLabel(scores: List<Pair<String, Double>>): String? {
     val (top, topScore) = scores.firstOrNull() ?: return null
-    val chosen = if (isGenericWikiTopic(top)) {
+    return if (isGenericWikiTopic(top)) {
         scores.drop(1).firstOrNull { (t, s) -> !isGenericWikiTopic(t) && s >= 0.35 * topScore }?.first ?: top
     } else top
-    return wikiTopicToTopic(chosen)
 }
+
+/** Categories that are a single Wikipedia label, so they split by where it happened instead. */
+private val SPLIT_BY_REGION = setOf(Topic.History, Topic.Military, Topic.Sports)
 
 /** Serialized form stored in the event log: "topic=score;topic=score". */
 fun encodeWikiTopics(scores: List<Pair<String, Double>>): String =
@@ -223,20 +228,32 @@ class TopicResolver(events: List<EventEntity>) {
     }
 
     /**
-     * Finer label inside the article's category, from the same Wikipedia scores:
-     * a region for Places ("Western Europe"), the field for People ("Sports"), and the
-     * best specific label in the category otherwise ("Physics", "Space").
+     * Finer label inside the article's category, from the same Wikipedia scores (best
+     * first), never the label that decided the category itself:
+     * - Places: the most specific region ("Southern Europe" over "Europe");
+     * - History, Military, Sports: where it happened (their category is one label, so a
+     *   region is the useful split), else the next field;
+     * - everything else: a more specific label in the same category ("Physics"), else
+     *   the next field ("Music" for a person), else a region.
+     * "General" when Wikipedia gave nothing finer.
      */
     fun subtopicOf(article: ArticleEntity): String {
         val scores = wiki[article.id.replace('_', ' ')] ?: return NOT_LABELLED
         val topic = topicOf(article)
-        val labels = scores.map { it.first }
+        val main = chosenWikiLabel(scores)
+        val labels = scores.map { it.first }.filter {
+            it != main && it != "STEM.STEM*" && it != "Culture.Media.Media*" && !it.startsWith("Culture.Biography")
+        }
+        val regions = labels.filter { it.startsWith("Geography") }
+            // A specific region beats its continent-wide label ("Europe*").
+            .sortedBy { if (it.endsWith("*")) 1 else 0 }
+        val fields = labels.filter { !it.startsWith("Geography") }
         val pick = when (topic) {
-            Topic.Places -> labels.firstOrNull { it.startsWith("Geography") }
-            Topic.People -> labels.firstOrNull {
-                !it.startsWith("Culture.Biography") && !it.startsWith("Geography") && !isGenericWikiTopic(it)
-            }
-            else -> labels.firstOrNull { !isGenericWikiTopic(it) && wikiTopicToTopic(it) == topic }
+            Topic.Places -> (listOfNotNull(main) + regions).filter { it.startsWith("Geography") }
+                .minByOrNull { if (it.endsWith("*")) 1 else 0 }
+            in SPLIT_BY_REGION -> regions.firstOrNull() ?: fields.firstOrNull()
+            else -> fields.firstOrNull { wikiTopicToTopic(it) == topic }
+                ?: fields.firstOrNull() ?: regions.firstOrNull()
         }
         return pick?.let(::prettyWikiLabel) ?: "General"
     }
