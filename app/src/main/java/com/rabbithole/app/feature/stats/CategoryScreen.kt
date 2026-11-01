@@ -15,6 +15,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -77,7 +80,8 @@ class CategoryViewModel(
 }
 
 /**
- * One level-1 category: its level-2 groups as sections, each listing its articles by
+ * Without [subKey]: one level-1 category as a list of its level-2 groups, each a row
+ * with time and count that opens it. With [subKey]: that level-2 group's articles by
  * reading time, with a region tag where known.
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -85,7 +89,9 @@ class CategoryViewModel(
 fun CategoryScreen(
     variant: CategoryVariant,
     key: String,
+    subKey: String?,
     onBack: () -> Unit,
+    onOpenSub: (subKey: String) -> Unit,
     onOpenDetail: (articleId: String) -> Unit,
 ) {
     val container = rememberContainer()
@@ -94,7 +100,14 @@ fun CategoryScreen(
         factory = containerFactory(container) { CategoryViewModel(variant, key, it.readingRepository, it.eventLog) },
     )
     val ui by vm.ui.collectAsStateWithLifecycle()
-    val title = topLevelLabel(variant, key)?.first ?: key
+    val parent = topLevelLabel(variant, key)?.first ?: key
+    val sub = subKey?.let { k -> ui.groups.firstOrNull { it.key == k } }
+    val title = sub?.label ?: parent
+    val subtitle = if (sub != null) {
+        "$parent · ${formatDuration(sub.engagedMs)} · ${sub.articles.size} articles"
+    } else {
+        "${formatDuration(ui.totalMs)} · ${ui.count} articles · ${variant.label}"
+    }
 
     Scaffold(
         topBar = {
@@ -103,7 +116,7 @@ fun CategoryScreen(
                     Column {
                         Text(title)
                         Text(
-                            "${formatDuration(ui.totalMs)} · ${ui.count} articles · ${variant.label}",
+                            subtitle,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -118,26 +131,53 @@ fun CategoryScreen(
         },
     ) { padding ->
         LazyColumn(Modifier.fillMaxSize().padding(padding)) {
-            ui.groups.forEach { g ->
-                item(key = "g:" + g.key) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Box(Modifier.size(10.dp).clip(CircleShape).background(Color(g.colorArgb)))
-                        Text("  " + g.label, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-                        Text(
-                            "${formatDuration(g.engagedMs)} · ${g.articles.size}",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-                items(g.articles, key = { g.key + "|" + it.id }) { a ->
+            if (subKey != null) {
+                items(sub?.articles.orEmpty(), key = { it.id }) { a ->
                     ArticleRow(a, ui.regions[a.id], onClick = { onOpenDetail(a.id) })
                 }
+            } else {
+                val max = (ui.groups.maxOfOrNull { it.engagedMs } ?: 0L).coerceAtLeast(1L)
+                items(ui.groups, key = { it.key }) { g -> GroupRow(g, max, onClick = { onOpenSub(g.key) }) }
             }
             item { Box(Modifier.padding(24.dp)) }
+        }
+    }
+}
+
+@Composable
+private fun GroupRow(g: CategoryGroup, maxMs: Long, onClick: () -> Unit) {
+    Column(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(10.dp).clip(CircleShape).background(Color(g.colorArgb)))
+            Text("  " + g.label, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            Text(
+                "${formatDuration(g.engagedMs)} · ${g.articles.size}",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Icon(
+                Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        // The group's three most-read articles, so the row says what is inside.
+        Text(
+            g.articles.take(3).joinToString(", ") { it.displayTitle },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(start = 18.dp, top = 2.dp),
+        )
+        Box(
+            Modifier.padding(start = 18.dp, top = 6.dp).fillMaxWidth().height(5.dp)
+                .clip(RoundedCornerShape(3.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
+        ) {
+            Box(
+                Modifier.fillMaxHeight().fillMaxWidth((g.engagedMs.toFloat() / maxMs).coerceAtLeast(0.02f))
+                    .background(Color(g.colorArgb)),
+            )
         }
     }
 }

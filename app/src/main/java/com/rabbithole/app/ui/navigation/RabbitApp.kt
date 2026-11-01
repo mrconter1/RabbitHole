@@ -145,14 +145,18 @@ fun RabbitApp() {
                 arguments = listOf(
                     navArgument("variant") { type = NavType.StringType },
                     navArgument("key") { type = NavType.StringType },
+                    navArgument("sub") { type = NavType.StringType; nullable = true; defaultValue = null },
                 ),
             ) { entry ->
                 val variant = entry.arguments?.getString("variant")
                     ?.let { n -> CategoryVariant.entries.firstOrNull { it.name == n } } ?: return@composable
+                val key = entry.arguments?.getString("key") ?: return@composable
                 CategoryScreen(
                     variant = variant,
-                    key = entry.arguments?.getString("key") ?: return@composable,
+                    key = key,
+                    subKey = entry.arguments?.getString("sub"),
                     onBack = { navController.popBackStack() },
+                    onOpenSub = { sub -> navController.navigate(Routes.category(variant.name, key, sub)) },
                     onOpenDetail = { id -> navController.navigate(Routes.detail(id)) },
                 )
             }
