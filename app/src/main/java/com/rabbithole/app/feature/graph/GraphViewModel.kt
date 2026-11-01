@@ -43,6 +43,14 @@ fun layoutHole(
     holeCountOf: (String) -> Int,
     topicOf: (ArticleEntity?) -> Topic,
     nodeIdPrefix: String = "",
+    /**
+     * Reading time that maps to the biggest circle. Defaults to this hole's own maximum;
+     * the map passes the maximum over every hole so sizes compare across the whole map.
+     */
+    maxEngagedMs: Long? = null,
+    /** Circle radius for no reading time and for [maxEngagedMs], in world units. */
+    minRadius: Float = 34f,
+    maxRadius: Float = 80f,
 ): GraphModel {
     val children = LinkedHashMap<String, MutableList<String>>()
     val placed = hashSetOf(hole.articleIds.first())
@@ -53,7 +61,7 @@ fun layoutHole(
         }
     }
 
-    val maxEngaged = (hole.engagedMs.values.maxOrNull() ?: 0L).coerceAtLeast(1L)
+    val maxEngaged = (maxEngagedMs ?: hole.engagedMs.values.maxOrNull() ?: 0L).coerceAtLeast(1L)
     val nodes = LinkedHashMap<String, GraphNode>()
     var nextLeafX = 0f
 
@@ -73,7 +81,7 @@ fun layoutHole(
             holeKey = hole.key,
             title = a?.displayTitle ?: id.substringAfter(':'),
             thumbnailUrl = a?.thumbnailUrl,
-            radius = (34.0 + 46.0 * sqrt(frac)).toFloat(),
+            radius = (minRadius + (maxRadius - minRadius) * sqrt(frac)).toFloat(),
             topic = topicOf(a),
             otherHoles = (holeCountOf(id) - 1).coerceAtLeast(0),
             x = x,
@@ -110,8 +118,12 @@ fun layoutAllHoles(
     topicOf: (ArticleEntity?) -> Topic,
 ): GraphModel {
     if (holes.isEmpty()) return GraphModel(emptyList(), emptyList())
+    // One global scale: the longest read anywhere on the map gets the biggest circle.
+    val globalMax = holes.maxOf { h -> h.engagedMs.values.maxOrNull() ?: 0L }
     val clusters = holes.sortedBy { it.startedAt }.map {
-        layoutHole(it, articles, holeCountOf, topicOf, nodeIdPrefix = "${it.key}|")
+        layoutHole(it, articles, holeCountOf, topicOf, nodeIdPrefix = "${it.key}|", maxEngagedMs = globalMax,
+            // Wider range than a single hole so long reads stand out across the map.
+            minRadius = 20f, maxRadius = 95f)
     }
     fun bounds(g: GraphModel) = floatArrayOf(
         g.nodes.minOf { it.x - it.radius }, g.nodes.minOf { it.y - it.radius },
