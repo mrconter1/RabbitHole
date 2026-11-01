@@ -35,6 +35,10 @@ interface WikipediaService {
         @Query("gsrlimit") limit: Int,
     ): GenSearchResponseDto
 
+    /** A plain Action API query whose result has the same shape as a search (pages list). */
+    @GET
+    suspend fun pages(@Url url: String): GenSearchResponseDto
+
     @GET
     suspend fun linkQuery(@Url url: String, @QueryMap params: Map<String, String>): LinkQueryResponseDto
 

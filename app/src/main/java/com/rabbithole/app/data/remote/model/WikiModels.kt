@@ -64,6 +64,14 @@ data class GenSearchPageDto(
     @Json(name = "index") val index: Int? = null,
     @Json(name = "description") val description: String? = null,
     @Json(name = "thumbnail") val thumbnail: ImageDto? = null,
+    /** Present when requested with prop=langlinks: the same article in other languages. */
+    @Json(name = "langlinks") val langlinks: List<LangLinkDto>? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class LangLinkDto(
+    @Json(name = "lang") val lang: String? = null,
+    @Json(name = "title") val title: String? = null,
 )
 
 // ---- Link check (Action API, prop=links with pltitles, or prop=redirects) ----

@@ -6,6 +6,8 @@ import com.rabbithole.app.domain.ArticleContent
 import com.rabbithole.app.domain.ArticleSummary
 import com.rabbithole.app.domain.SearchResult
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import java.net.URLEncoder
 import java.time.LocalDate
@@ -54,9 +56,55 @@ class WikipediaRepository(private val service: WikipediaService) {
             }.getOrNull()
         }
 
+    /**
+     * Searches [lang] Wikipedia. For English it also searches Swedish Wikipedia and turns
+     * each Swedish hit into its English article (via the article's language link), so a
+     * Swedish query like "kanelbulle" finds "Cinnamon roll". Results stay English only;
+     * hits from both searches are interleaved by rank, duplicates removed.
+     */
     suspend fun search(lang: String, query: String, limit: Int = 20): List<SearchResult> =
         withContext(Dispatchers.IO) {
             if (query.isBlank()) return@withContext emptyList()
+            if (lang != "en") return@withContext searchOne(lang, query, limit)
+            coroutineScope {
+                val english = async { searchOne("en", query, limit) }
+                val viaSwedish = async { runCatching { swedishToEnglish(query, limit) }.getOrElse { emptyList() } }
+                val a = english.await()
+                val b = viaSwedish.await()
+                val seen = HashSet<String>()
+                val merged = ArrayList<SearchResult>()
+                for (i in 0 until maxOf(a.size, b.size)) {
+                    a.getOrNull(i)?.let { if (seen.add(it.title)) merged += it }
+                    b.getOrNull(i)?.let { if (seen.add(it.title)) merged += it }
+                }
+                merged.take(limit)
+            }
+        }
+
+    /** Swedish search hits mapped to their English articles, in Swedish relevance order. */
+    private suspend fun swedishToEnglish(query: String, limit: Int): List<SearchResult> {
+        val url = "${base("sv")}/w/api.php?action=query&generator=search" +
+            "&prop=langlinks&lllang=en&lllimit=max&format=json&formatversion=2"
+        val englishTitles = service.search(url, query, limit).query?.pages.orEmpty()
+            .sortedBy { it.index ?: Int.MAX_VALUE }
+            .mapNotNull { p -> p.langlinks?.firstOrNull { it.lang == "en" }?.title }
+            .distinct()
+        if (englishTitles.isEmpty()) return emptyList()
+        // Thumbnails and English descriptions for those titles, in one request.
+        val titles = URLEncoder.encode(englishTitles.joinToString("|"), "UTF-8")
+        val details = service.pages(
+            "${base("en")}/w/api.php?action=query&titles=$titles&redirects=1" +
+                "&prop=pageimages%7Cdescription&piprop=thumbnail&pithumbsize=144" +
+                "&format=json&formatversion=2"
+        ).query?.pages.orEmpty().filter { it.title != null }.associateBy { it.title!! }
+        return englishTitles.map { t ->
+            val d = details[t]
+            SearchResult(d?.title ?: t, d?.description, d?.thumbnail?.source)
+        }
+    }
+
+    private suspend fun searchOne(lang: String, query: String, limit: Int): List<SearchResult> =
+        withContext(Dispatchers.IO) {
             runCatching {
                 // generator=search + pageimages gives thumbnails and short descriptions
                 // in one call; `index` restores relevance order (pages come unsorted).
