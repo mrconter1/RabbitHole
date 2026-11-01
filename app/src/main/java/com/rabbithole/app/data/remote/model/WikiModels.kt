@@ -99,3 +99,28 @@ data class LinkPageDto(
 data class TitleDto(
     @Json(name = "title") val title: String? = null,
 )
+
+// ---- Article topics (Wikimedia Lift Wing outlink-topic-model) ----
+
+@JsonClass(generateAdapter = true)
+data class TopicRequestDto(
+    @Json(name = "page_title") val pageTitle: String,
+    @Json(name = "lang") val lang: String,
+    @Json(name = "threshold") val threshold: Double,
+)
+
+@JsonClass(generateAdapter = true)
+data class TopicResponseDto(
+    @Json(name = "prediction") val prediction: TopicPredictionDto? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class TopicPredictionDto(
+    @Json(name = "results") val results: List<TopicScoreDto>? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class TopicScoreDto(
+    @Json(name = "topic") val topic: String? = null,
+    @Json(name = "score") val score: Double? = null,
+)

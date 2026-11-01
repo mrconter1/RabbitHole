@@ -4,6 +4,10 @@ import com.rabbithole.app.data.remote.model.FeaturedFeedDto
 import com.rabbithole.app.data.remote.model.GenSearchResponseDto
 import com.rabbithole.app.data.remote.model.LinkQueryResponseDto
 import com.rabbithole.app.data.remote.model.SummaryDto
+import com.rabbithole.app.data.remote.model.TopicRequestDto
+import com.rabbithole.app.data.remote.model.TopicResponseDto
+import retrofit2.http.Body
+import retrofit2.http.POST
 import retrofit2.http.GET
 import retrofit2.http.Query
 import retrofit2.http.QueryMap
@@ -33,4 +37,7 @@ interface WikipediaService {
 
     @GET
     suspend fun linkQuery(@Url url: String, @QueryMap params: Map<String, String>): LinkQueryResponseDto
+
+    @POST
+    suspend fun topics(@Url url: String, @Body body: TopicRequestDto): TopicResponseDto
 }

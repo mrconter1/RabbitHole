@@ -11,6 +11,7 @@ import com.rabbithole.app.data.local.ReadingSessionEntity
 import com.rabbithole.app.data.local.SessionDao
 import com.rabbithole.app.domain.ArticleSummary
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 
 /**
  * Persistence facade for read history, sessions and the exploration graph.
@@ -89,6 +90,7 @@ class ReadingRepository(
     fun observeArticle(id: String): Flow<ArticleEntity?> = articleDao.observeById(id)
     fun observeRecent(limit: Int): Flow<List<ArticleEntity>> = articleDao.observeRecent(limit)
     fun observeAllArticles(): Flow<List<ArticleEntity>> = articleDao.observeAll()
+    suspend fun allArticles(): List<ArticleEntity> = articleDao.observeAll().first()
     fun observeSessionsFor(id: String): Flow<List<ReadingSessionEntity>> =
         sessionDao.observeForArticle(id)
     fun observeAllSessions(): Flow<List<ReadingSessionEntity>> = sessionDao.observeAll()

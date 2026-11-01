@@ -7,7 +7,10 @@ import com.rabbithole.app.data.local.ArticleEntity
 import com.rabbithole.app.data.local.ReadingSessionEntity
 import com.rabbithole.app.data.settings.SettingsRepository
 import com.rabbithole.app.feature.graph.Topic
-import com.rabbithole.app.feature.graph.classifyTopic
+import com.rabbithole.app.data.EventLog
+import com.rabbithole.app.data.TopicFetcher
+import com.rabbithole.app.feature.graph.TopicResolver
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -41,16 +44,21 @@ private const val WORDS_PER_BOOK = 90_000.0
 class StatsViewModel(
     repo: ReadingRepository,
     settingsRepo: SettingsRepository,
+    eventLog: EventLog,
+    topicFetcher: TopicFetcher,
 ) : ViewModel() {
 
     val ui: StateFlow<StatsUi> = combine(
-        repo.observeTotalEngagedMs(),
+        eventLog.observeAll(),
         repo.observeArticleCount(),
         repo.observeAllSessions(),
         repo.observeAllArticles(),
         settingsRepo.settings,
-    ) { engagedMs, count, sessions, articles, settings ->
-        val minutes = engagedMs / 60_000.0
+    ) { events, count, sessions, articles, settings ->
+        // From sessions, not the per-article totals: sessions also cover time logged
+        // under a non-canonical id ("Falkland_Islands") before ids were normalized.
+        val minutes = sessions.sumOf { it.engagedMs } / 60_000.0
+        val topicResolver = TopicResolver(events)
         val wordsRead = (minutes * settings.avgWpm).toLong()
         StatsUi(
             totalMinutes = minutes,
@@ -60,16 +68,20 @@ class StatsViewModel(
             books = wordsRead / WORDS_PER_BOOK,
             streakDays = computeStreak(sessions),
             weekly = computeWeekly(sessions),
-            topics = computeTopics(articles),
+            topics = computeTopics(articles, topicResolver),
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), StatsUi())
 
+    init {
+        viewModelScope.launch { runCatching { topicFetcher.fetchMissing() } }
+    }
+
     /** Reading time and article counts grouped by classified topic, largest first. */
-    private fun computeTopics(articles: List<ArticleEntity>): List<TopicStat> {
+    private fun computeTopics(articles: List<ArticleEntity>, topics: TopicResolver): List<TopicStat> {
         if (articles.isEmpty()) return emptyList()
         val totalMs = articles.sumOf { it.totalEngagedMs }.coerceAtLeast(1L)
         return articles
-            .groupBy { classifyTopic(it.displayTitle, it.description) }
+            .groupBy { topics.topicOf(it) }
             .map { (topic, group) ->
                 val ms = group.sumOf { it.totalEngagedMs }
                 TopicStat(

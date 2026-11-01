@@ -1,6 +1,7 @@
 package com.rabbithole.app.data.remote
 
 import com.rabbithole.app.data.remote.model.SummaryDto
+import com.rabbithole.app.data.remote.model.TopicRequestDto
 import com.rabbithole.app.domain.ArticleContent
 import com.rabbithole.app.domain.ArticleSummary
 import com.rabbithole.app.domain.SearchResult
@@ -122,6 +123,22 @@ class WikipediaRepository(private val service: WikipediaService) {
         r.query?.pages.orEmpty().flatMap { p -> p.redirects.orEmpty().mapNotNull { it.title } } +
             r.query?.redirects.orEmpty().mapNotNull { it.from }
     }
+
+    /**
+     * Wikipedia's own topic labels for an article (Wikimedia's article-topic model, the
+     * taxonomy behind "articletopic:" search), with scores 0..1, best first. Throws on
+     * network failure so the caller can retry later.
+     */
+    suspend fun topics(lang: String, title: String): List<Pair<String, Double>> =
+        withContext(Dispatchers.IO) {
+            val r = service.topics(
+                "https://api.wikimedia.org/service/lw/inference/v1/models/outlink-topic-model:predict",
+                TopicRequestDto(pageTitle = title, lang = lang, threshold = 0.15),
+            )
+            r.prediction?.results.orEmpty()
+                .mapNotNull { t -> t.topic?.let { it to (t.score ?: 0.0) } }
+                .sortedByDescending { it.second }
+        }
 
     /** Loads renderable HTML + the summary, returns a combined [ArticleContent]. */
     suspend fun articleContent(lang: String, title: String): ArticleContent? =

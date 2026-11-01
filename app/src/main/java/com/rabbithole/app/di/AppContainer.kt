@@ -4,6 +4,7 @@ import android.content.Context
 import com.rabbithole.app.data.EventLog
 import com.rabbithole.app.data.LegacyEdgeClassifier
 import com.rabbithole.app.data.ReadingRepository
+import com.rabbithole.app.data.TopicFetcher
 import com.rabbithole.app.data.local.RabbitDatabase
 import com.rabbithole.app.data.remote.WikipediaRepository
 import com.rabbithole.app.data.remote.WikipediaService
@@ -64,4 +65,6 @@ class AppContainer(context: Context) {
     val settingsRepository: SettingsRepository = SettingsRepository(context)
 
     val legacyEdgeClassifier: LegacyEdgeClassifier = LegacyEdgeClassifier(eventLog, wikiRepository)
+
+    val topicFetcher: TopicFetcher = TopicFetcher(eventLog, readingRepository, wikiRepository)
 }

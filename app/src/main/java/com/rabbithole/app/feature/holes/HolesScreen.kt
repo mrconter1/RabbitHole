@@ -38,7 +38,6 @@ import com.rabbithole.app.data.local.ArticleEntity
 import com.rabbithole.app.di.containerFactory
 import com.rabbithole.app.di.rememberContainer
 import com.rabbithole.app.feature.graph.GraphCanvas
-import com.rabbithole.app.feature.graph.classifyTopic
 import com.rabbithole.app.feature.graph.layoutAllHoles
 import com.rabbithole.app.ui.common.formatDuration
 import java.text.SimpleDateFormat
@@ -53,7 +52,7 @@ fun holesViewModel(): HolesViewModel {
     return viewModel(
         key = "holes",
         factory = containerFactory(container) {
-            HolesViewModel(it.readingRepository, it.eventLog, it.legacyEdgeClassifier)
+            HolesViewModel(it.readingRepository, it.eventLog, it.legacyEdgeClassifier, it.topicFetcher)
         },
     )
 }
@@ -115,7 +114,7 @@ fun HolesScreen(
             layoutAllHoles(
                 ui.holes + ui.singleReads, ui.articles,
                 holeCountOf = { ui.holesOfArticle[it]?.size ?: 1 },
-                topicOf = { a -> classifyTopic(a?.displayTitle ?: "", a?.description) },
+                topicOf = { a -> ui.topics.topicOf(a) },
             )
         }
         val multiKeys = remember(ui) { ui.holes.map { it.key }.toSet() }
@@ -212,7 +211,7 @@ private fun HoleCard(hole: RabbitHole, ui: HolesUi, onClick: () -> Unit) {
                             .padding(end = 4.dp)
                             .size(9.dp)
                             .clip(CircleShape)
-                            .background(Color(classifyTopic(a?.displayTitle ?: id, a?.description).colorArgb)),
+                            .background(Color(ui.topics.topicOf(a).colorArgb)),
                     )
                 }
                 if (shared > 0) {

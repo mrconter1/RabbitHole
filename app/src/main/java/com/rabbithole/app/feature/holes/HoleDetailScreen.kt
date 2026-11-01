@@ -22,7 +22,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.rabbithole.app.feature.graph.GraphCanvas
-import com.rabbithole.app.feature.graph.classifyTopic
 import com.rabbithole.app.feature.graph.layoutHole
 import com.rabbithole.app.ui.common.formatDuration
 import java.text.SimpleDateFormat
@@ -74,11 +73,11 @@ fun HoleDetailScreen(
                 ui.loading -> CircularProgressIndicator()
                 hole == null -> Text("This rabbit hole no longer exists.")
                 else -> {
-                    val graph = remember(hole, ui.articles, ui.holesOfArticle) {
+                    val graph = remember(hole, ui.articles, ui.holesOfArticle, ui.topics) {
                         layoutHole(
                             hole, ui.articles,
                             holeCountOf = { ui.holesOfArticle[it]?.size ?: 1 },
-                            topicOf = { a -> classifyTopic(a?.displayTitle ?: "", a?.description) },
+                            topicOf = { a -> ui.topics.topicOf(a) },
                         )
                     }
                     GraphCanvas(graph, onOpenArticle, onOpenDetail)

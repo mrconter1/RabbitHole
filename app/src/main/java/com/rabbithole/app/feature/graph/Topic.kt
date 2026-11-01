@@ -1,5 +1,9 @@
 package com.rabbithole.app.feature.graph
 
+import com.rabbithole.app.data.local.ArticleEntity
+import com.rabbithole.app.data.local.EventEntity
+import com.rabbithole.app.data.local.EventType
+
 /**
  * Coarse article topic, classified offline from the Wikipedia short description we
  * already store per article. The set of topics follows Wikimedia's own ORES
@@ -149,4 +153,72 @@ fun classifyTopic(title: String, description: String?): Topic {
         .map { (topic, keys) -> topic to keys.count { it in text } }
         .maxByOrNull { it.second }
     return if (best == null || best.second == 0) Topic.Other else best.first
+}
+
+// ---- Wikipedia's own topic labels (preferred; the keyword rules above are the fallback) ----
+
+/** Broad labels that only say "science"/"media"/"somewhere"; a specific runner-up wins over them. */
+private fun isGenericWikiTopic(t: String) =
+    t == "STEM.STEM*" || t == "Culture.Media.Media*" || t.startsWith("Geography.Regions")
+
+private fun wikiTopicToTopic(t: String): Topic = when {
+    t.startsWith("Culture.Biography") -> Topic.People
+    t == "History_and_Society.Military_and_warfare" -> Topic.Military
+    t == "History_and_Society.History" -> Topic.History
+    t.startsWith("Geography") -> Topic.Places
+    t == "STEM.Biology" || t == "STEM.Earth_and_environment" -> Topic.Nature
+    t == "STEM.Medicine_&_Health" -> Topic.Health
+    t in setOf("STEM.Computing", "STEM.Engineering", "STEM.Technology",
+        "History_and_Society.Transportation", "STEM.Libraries_&_Information") -> Topic.Technology
+    t == "STEM.Mathematics" -> Topic.Mathematics
+    t.startsWith("STEM") -> Topic.Science
+    t in setOf("History_and_Society.Politics_and_government", "History_and_Society.Society",
+        "History_and_Society.Education", "Culture.Food_and_drink") -> Topic.Society
+    t == "History_and_Society.Business_and_economics" -> Topic.Business
+    t == "Culture.Sports" -> Topic.Sports
+    t == "Culture.Literature" || t == "Culture.Linguistics" -> Topic.Literature
+    t == "Culture.Philosophy_and_religion" -> Topic.Belief
+    t.startsWith("Culture") -> Topic.Arts
+    else -> Topic.Other
+}
+
+/**
+ * Picks a category from Wikipedia's topic scores (best first): the top label, unless it
+ * is a generic one and a specific label scores at least 35% as high - so Lightning stays
+ * Science, but Kidney stone disease ("STEM", then "Medicine & Health") becomes Health.
+ */
+fun topicFromWiki(scores: List<Pair<String, Double>>): Topic? {
+    val (top, topScore) = scores.firstOrNull() ?: return null
+    val chosen = if (isGenericWikiTopic(top)) {
+        scores.drop(1).firstOrNull { (t, s) -> !isGenericWikiTopic(t) && s >= 0.35 * topScore }?.first ?: top
+    } else top
+    return wikiTopicToTopic(chosen)
+}
+
+/** Serialized form stored in the event log: "topic=score;topic=score". */
+fun encodeWikiTopics(scores: List<Pair<String, Double>>): String =
+    scores.joinToString(";") { (t, s) -> "$t=${"%.3f".format(java.util.Locale.ROOT, s)}" }
+
+fun decodeWikiTopics(text: String?): List<Pair<String, Double>> =
+    text.orEmpty().split(';').mapNotNull { part ->
+        val i = part.lastIndexOf('=')
+        if (i <= 0) null else part.substring(0, i) to (part.substring(i + 1).toDoubleOrNull() ?: 0.0)
+    }
+
+/**
+ * Category per article id, from the latest Wikipedia topic event for it, falling back
+ * to the keyword rules for articles not fetched yet (or offline).
+ */
+class TopicResolver(events: List<EventEntity>) {
+    private val wiki: Map<String, List<Pair<String, Double>>> =
+        events.filter { it.type == EventType.WIKI_TOPICS && it.articleId != null }
+            .associate { it.articleId!!.replace('_', ' ') to decodeWikiTopics(it.text) }
+
+    fun hasWiki(articleId: String) = articleId.replace('_', ' ') in wiki
+
+    fun topicOf(article: ArticleEntity?): Topic {
+        if (article == null) return Topic.Other
+        return wiki[article.id.replace('_', ' ')]?.let(::topicFromWiki)
+            ?: classifyTopic(article.displayTitle, article.description)
+    }
 }

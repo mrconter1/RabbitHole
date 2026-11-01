@@ -38,7 +38,7 @@ import com.rabbithole.app.ui.common.FloatingScrollbar
 fun StatsScreen() {
     val container = rememberContainer()
     val vm: StatsViewModel = viewModel(
-        factory = containerFactory(container) { StatsViewModel(it.readingRepository, it.settingsRepository) },
+        factory = containerFactory(container) { StatsViewModel(it.readingRepository, it.settingsRepository, it.eventLog, it.topicFetcher) },
     )
     val s by vm.ui.collectAsStateWithLifecycle()
     val scrollState = rememberScrollState()
