@@ -136,10 +136,11 @@ fun ArticleScreen(
         }
     }
 
-    // Hand the saved reading position to the WebView so it restores on page load.
-    LaunchedEffect(state.restoredScrollProgress) {
-        controller.restoreProgress = state.restoredScrollProgress
-    }
+    // The WebView asks for its restore target the moment its page finishes loading.
+    // It reads the ViewModel's live position: on back-navigation the ViewModel (and
+    // the latest scroll position) survives while the WebView is rebuilt from scratch,
+    // and after an app restart the ViewModel reload seeds it from the database.
+    controller.restoreProgress = { vm.currentScrollProgress }
 
     // Also pause the clock after 30s with no touch/scroll, so leaving the article open
     // and unattended doesn't keep racking up engaged time. Any activity resumes it.

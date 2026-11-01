@@ -17,8 +17,12 @@ import org.json.JSONArray
 class ArticleWebViewController {
     internal var webView: WebView? = null
 
-    /** Reading position (0..1) to restore once the page finishes loading. */
-    var restoreProgress: Float = 0f
+    /**
+     * Supplies the reading position (0..1) to restore once the page finishes loading.
+     * A provider rather than a value so the restore always sees the freshest position,
+     * regardless of composition/effect ordering around WebView (re)creation.
+     */
+    var restoreProgress: () -> Float = { 0f }
 
     fun scrollToAnchor(anchor: String) {
         val safe = anchor.replace("'", "\\'")
@@ -124,11 +128,19 @@ fun ArticleWebView(
                     override fun onPageFinished(view: WebView, url: String?) {
                         view.evaluateJavascript(INJECT_JS, null)
                         // Restore the saved reading position (fraction of scroll height).
-                        val p = controller.restoreProgress
+                        // Images load after onPageFinished and grow the page, which
+                        // would leave a single early restore at the wrong spot; re-apply
+                        // a few times, but stop the moment the user touches the page.
+                        val p = controller.restoreProgress()
                         if (p > 0.005f) {
                             view.evaluateJavascript(
-                                "setTimeout(function(){var d=document.documentElement;" +
-                                    "window.scrollTo(0,(Math.max(d.scrollHeight,document.body.scrollHeight)-window.innerHeight)*$p);},80);",
+                                "(function(){var p=$p,done=false;" +
+                                    "window.addEventListener('touchstart',function(){done=true;}," +
+                                    "{passive:true,once:true});" +
+                                    "function go(){if(done)return;var d=document.documentElement;" +
+                                    "window.scrollTo(0,(Math.max(d.scrollHeight,document.body.scrollHeight)" +
+                                    "-window.innerHeight)*p);}" +
+                                    "setTimeout(go,80);setTimeout(go,350);setTimeout(go,900);})();",
                                 null,
                             )
                         }
@@ -227,6 +239,26 @@ private const val INJECT_JS = """
         });
       })(imgs[j]);
     }
+    // Images outside figures/thumbs (lead images in infoboxes, bare images in
+    // paragraphs) get no layout from our CSS. Size-gate them by intended width:
+    // real photos fill the column, medium images center at natural size, and
+    // small inline icons (flags, math) are left in the text flow.
+    for (var m=0;m<imgs.length;m++){
+      var im = imgs[m];
+      if (im.closest && im.closest('figure,.thumb,.gallerybox,.mwe-math-element')) continue;
+      var w = parseInt(im.getAttribute('width')||'0',10) || im.naturalWidth || 0;
+      if (w >= 200){
+        im.style.display='block';
+        im.style.marginLeft='auto';
+        im.style.marginRight='auto';
+        im.style.width='100%';
+        im.style.height='auto';
+      } else if (w >= 140){
+        im.style.display='block';
+        im.style.marginLeft='auto';
+        im.style.marginRight='auto';
+      }
+    }
     // Report scroll position for the floating scrollbar.
     function rhReportScroll(){
       var doc = document.documentElement;
@@ -266,13 +298,36 @@ private fun buildStyledHtml(raw: String, dark: Boolean, @Suppress("UNUSED_PARAME
         a,a *{color:$link !important;text-decoration:none;}
         h1,h2,h3{line-height:1.3;font-weight:600;font-family:Georgia,'Noto Serif',serif;}
         h2{border-bottom:1px solid $border;padding-bottom:4px;margin-top:28px;}
-        img{max-width:100%;height:auto;border-radius:6px;background:#000;}
+        img{max-width:100%;height:auto;border-radius:6px;background:#000;box-sizing:border-box;}
         /* SVG-derived images (icons, diagrams, math) are dark line art drawn for a
            light page; on black they disappear. Give them warm paper instead. */
         img[src*=".svg"],.mwe-math-element img,img.mwe-math-fallback-image-inline{
           background:#ECE7E1 !important;padding:3px;border-radius:4px;}
-        figure{margin:12px 0;}
-        figcaption{color:$muted;font-size:14px;}
+        /* Wikipedia floats thumbnails and infoboxes beside the text, which on a
+           phone squeezes the text into a sliver next to the photo. Un-float every
+           media container so images span the column and text continues below.
+           !important beats both the skin's class rules and inline style="float:...". */
+        figure,.thumb,.tright,.tleft,.floatright,.floatleft,
+        .mw-halign-right,.mw-halign-left,.mw-halign-center,
+        [style*="float:right"],[style*="float: right"],
+        [style*="float:left"],[style*="float: left"]{
+          float:none !important;clear:both !important;}
+        figure,.thumb{
+          display:block;width:auto !important;max-width:100% !important;
+          margin:16px auto !important;text-align:center;}
+        /* display:table (not the generic block-table rule below) so width:100% actually
+           stretches the inner table box; as a block table it shrink-wraps its content
+           and hugs the left edge. Fixed layout guarantees it never overflows the column. */
+        .infobox,.sidebar{display:table !important;float:none !important;width:100% !important;
+          margin:14px 0 !important;table-layout:fixed;}
+        .infobox-image,.infobox-caption,.infobox-above,.sidebar-image,.sidebar-caption{
+          text-align:center !important;}
+        /* Photos fill the column width, centered. Scoped to figure/thumb images so
+           inline images (math, flag icons) keep their natural size and text flow.
+           Gallery tiles set their own small container widths, so 100% stays tile-sized. */
+        figure img,.thumb img{
+          display:block;width:100% !important;height:auto !important;margin:0 auto;}
+        figcaption{color:$muted;font-size:14px;padding:6px 8px 0 8px;}
         table{max-width:100%;display:block;overflow-x:auto;border-collapse:collapse;font-size:14px;}
         td,th{border:1px solid $border;padding:4px 8px;}
         sup,.mw-editsection,.noprint,.navbox,.metadata,.mbox-image,style{display:none !important;}

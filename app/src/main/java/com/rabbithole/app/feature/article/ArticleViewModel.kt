@@ -9,6 +9,7 @@ import com.rabbithole.app.data.settings.SettingsRepository
 import com.rabbithole.app.domain.ArticleContent
 import com.rabbithole.app.domain.ArticleSummary
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -29,8 +30,6 @@ data class ArticleUiState(
     val debugMode: Boolean = false,
     val engagedMs: Long = 0,
     val estimatedReadMs: Long = 0,
-    /** Saved reading position (0..1) to restore when the article renders. */
-    val restoredScrollProgress: Float = 0f,
 )
 
 class ArticleViewModel(
@@ -59,6 +58,7 @@ class ArticleViewModel(
 
     /** Latest scroll position reported by the screen; flushed on pause. */
     private var latestScrollProgress: Float = 0f
+    private var scrollSaveJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -79,21 +79,21 @@ class ArticleViewModel(
             return
         }
         val estimate = readingRepo.estimatedReadMs(content.wordCount, settings.avgWpm)
+        // Read saved reading state BEFORE publishing content: the WebView starts
+        // rendering as soon as content lands in the state, and its position restore
+        // must already know where to scroll to by then.
+        readingRepo.observeArticle(articleId).first()?.let {
+            persistedEngagedMs = it.totalEngagedMs
+            latestScrollProgress = it.scrollProgress
+        }
         _state.value = _state.value.copy(
             loading = false,
             content = content,
             estimatedReadMs = estimate,
+            engagedMs = liveEngagedMs(),
         )
         val now = System.currentTimeMillis()
         readingRepo.recordOpen(content.summary, content.wordCount, settings.avgWpm, now)
-        readingRepo.observeArticle(articleId).first()?.let {
-            persistedEngagedMs = it.totalEngagedMs
-            latestScrollProgress = it.scrollProgress
-            _state.value = _state.value.copy(
-                engagedMs = liveEngagedMs(),
-                restoredScrollProgress = it.scrollProgress,
-            )
-        }
         if (!fromId.isNullOrBlank()) {
             readingRepo.recordNavigation(fromId, articleId, now)
         }
@@ -115,9 +115,26 @@ class ArticleViewModel(
         _state.value = _state.value.copy(preview = null, previewLoading = false)
     }
 
-    /** Called by the screen as the WebView reports scroll; flushed to the DB on pause. */
+    /**
+     * The position the WebView should restore to when it (re)creates. Reads the live
+     * in-memory value: on back-navigation this ViewModel survives on the backstack
+     * while the WebView is rebuilt from scratch, so the freshest position is here,
+     * not in the DB snapshot taken at load time. After process death the ViewModel
+     * reloads and [load] seeds this from the DB instead.
+     */
+    val currentScrollProgress: Float get() = latestScrollProgress
+
+    /** Called by the screen as the WebView reports scroll; also persisted throttled. */
     fun onScrollChanged(progress: Float) {
         latestScrollProgress = progress
+        // Opportunistic save so the position survives even an abrupt process kill.
+        // At most one write every 2s; the pause flush below catches the final value.
+        if (scrollSaveJob?.isActive != true) {
+            scrollSaveJob = viewModelScope.launch {
+                delay(2_000)
+                readingRepo.saveScrollProgress(articleId, latestScrollProgress)
+            }
+        }
     }
 
     // ---- Read tracking (driven by the screen's lifecycle and by touch idleness) ----
@@ -147,14 +164,19 @@ class ArticleViewModel(
     fun onScreenPaused() {
         tickerJob?.cancel()
         tickerJob = null
+        scrollSaveJob?.cancel()
         // Always remember where the user was, even if no engaged time accrued.
-        viewModelScope.launch { readingRepo.saveScrollProgress(articleId, latestScrollProgress) }
+        // NonCancellable: when this entry is popped off the backstack, the ViewModel's
+        // scope is cancelled in the same frame; these writes must still land.
+        viewModelScope.launch(NonCancellable) {
+            readingRepo.saveScrollProgress(articleId, latestScrollProgress)
+        }
         val start = resumeAt ?: return
         resumeAt = null
         val now = System.currentTimeMillis()
         val engaged = now - start
         if (engaged <= 0) return
-        viewModelScope.launch {
+        viewModelScope.launch(NonCancellable) {
             readingRepo.recordSession(articleId, start, now, engaged)
             readingRepo.observeArticle(articleId).first()?.let {
                 persistedEngagedMs = it.totalEngagedMs
