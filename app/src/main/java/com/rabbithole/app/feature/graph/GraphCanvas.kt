@@ -79,6 +79,8 @@ import androidx.core.graphics.drawable.toBitmap
 import coil.imageLoader
 import coil.request.ImageRequest
 import coil.request.SuccessResult
+import androidx.compose.foundation.clickable
+import androidx.compose.runtime.saveable.rememberSaveable
 import coil.compose.AsyncImage
 import coil.compose.SubcomposeAsyncImage
 import com.rabbithole.app.ui.common.isSvgDerived
@@ -603,6 +605,48 @@ fun GraphCanvas(
                 tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.padding(10.dp).size(22.dp),
             )
+        }
+
+        // Map key: what the lines and circles mean. Tap to fold it away into a "?" chip.
+        if (mapMode) {
+            var showKey by rememberSaveable { mutableStateOf(true) }
+            val linkColor = edgeColor
+            Column(
+                Modifier
+                    .align(Alignment.TopStart)
+                    .padding(12.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.9f))
+                    .clickable { showKey = !showKey }
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+            ) {
+                if (!showKey) {
+                    Text("? Key", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                } else {
+                    @Composable
+                    fun KeyRow(dashed: Boolean, color: Color, text: String) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 2.dp)) {
+                            Canvas(Modifier.size(width = 28.dp, height = 10.dp)) {
+                                drawLine(
+                                    color, Offset(0f, size.height / 2), Offset(size.width, size.height / 2),
+                                    strokeWidth = 3.dp.toPx(),
+                                    pathEffect = if (dashed) PathEffect.dashPathEffect(floatArrayOf(10f, 7f)) else null,
+                                )
+                            }
+                            Text("  $text", style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurface)
+                        }
+                    }
+                    KeyRow(dashed = false, linkColor, "A link you followed")
+                    KeyRow(dashed = true, bridgeColor, "Same article, another rabbit hole")
+                    Text(
+                        "Bigger circle = more reading time\nTap a circle to open its rabbit hole",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                }
+            }
         }
 
         // Legend for the topic colors actually on screen.
