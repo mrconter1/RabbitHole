@@ -38,15 +38,18 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.rabbithole.app.di.containerFactory
 import com.rabbithole.app.di.rememberContainer
 import com.rabbithole.app.ui.common.FloatingScrollbar
+import com.rabbithole.app.ui.common.formatDuration
+import androidx.compose.ui.text.style.TextOverflow
 
 @Composable
 fun StatsScreen(
     onOpenTopic: (Topic) -> Unit,
     onOpenDetail: (articleId: String) -> Unit,
+    onOpenHole: (key: Long) -> Unit,
 ) {
     val container = rememberContainer()
     val vm: StatsViewModel = viewModel(
-        factory = containerFactory(container) { StatsViewModel(it.readingRepository, it.settingsRepository, it.eventLog, it.topicFetcher) },
+        factory = containerFactory(container) { StatsViewModel(it.readingRepository, it.settingsRepository, it.eventLog, it.topicFetcher, it.legacyEdgeClassifier) },
     )
     val s by vm.ui.collectAsStateWithLifecycle()
     val scrollState = rememberScrollState()
@@ -70,6 +73,18 @@ fun StatsScreen(
             StatCard("Words read", s.wordsRead.toString(), Modifier.weight(1f))
         }
 
+        if (s.records.isNotEmpty()) {
+            Text("Records", style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier.padding(start = 16.dp, top = 24.dp, bottom = 4.dp))
+            s.records.forEach { r ->
+                RecordRow(r, onClick = when {
+                    r.articleId != null -> { { onOpenDetail(r.articleId) } }
+                    r.holeKey != null -> { { onOpenHole(r.holeKey) } }
+                    else -> null
+                })
+            }
+        }
+
         Text("This week", style = MaterialTheme.typography.titleLarge,
             modifier = Modifier.padding(start = 16.dp, top = 24.dp, bottom = 8.dp))
         WeeklyChart(s)
@@ -84,6 +99,35 @@ fun StatsScreen(
         state = scrollState,
         modifier = Modifier.align(Alignment.TopEnd).fillMaxHeight().padding(vertical = 8.dp),
     )
+    }
+}
+
+@Composable
+private fun RecordRow(r: RecordStat, onClick: (() -> Unit)?) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(r.label, style = MaterialTheme.typography.titleSmall)
+            Text(
+                r.detail,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Text(
+            r.ms?.let { formatDuration(it) } ?: "${r.count} ${r.countUnit}",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(start = 12.dp),
+        )
     }
 }
 

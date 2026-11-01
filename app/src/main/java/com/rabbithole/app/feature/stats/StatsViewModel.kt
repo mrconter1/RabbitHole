@@ -8,7 +8,9 @@ import com.rabbithole.app.data.local.ReadingSessionEntity
 import com.rabbithole.app.data.settings.SettingsRepository
 import com.rabbithole.app.feature.graph.Topic
 import com.rabbithole.app.data.EventLog
+import com.rabbithole.app.data.LegacyEdgeClassifier
 import com.rabbithole.app.data.TopicFetcher
+import com.rabbithole.app.feature.holes.buildRabbitHoles
 import com.rabbithole.app.feature.graph.TopicResolver
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.SharingStarted
@@ -36,6 +38,7 @@ data class StatsUi(
     val streakDays: Int = 0,
     val weekly: List<DayBar> = emptyList(),
     val topics: List<TopicStat> = emptyList(),
+    val records: List<RecordStat> = emptyList(),
 )
 
 private const val WORDS_PER_PAGE = 300.0
@@ -46,6 +49,7 @@ class StatsViewModel(
     settingsRepo: SettingsRepository,
     eventLog: EventLog,
     topicFetcher: TopicFetcher,
+    classifier: LegacyEdgeClassifier,
 ) : ViewModel() {
 
     val ui: StateFlow<StatsUi> = combine(
@@ -69,6 +73,10 @@ class StatsViewModel(
             streakDays = computeStreak(sessions),
             weekly = computeWeekly(sessions),
             topics = computeTopics(articles, topicResolver),
+            records = computeRecords(
+                sessions, articles,
+                buildRabbitHoles(articles, sessions, events, classifier.verdicts(events)),
+            ),
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), StatsUi())
 

@@ -136,6 +136,7 @@ fun RabbitApp() {
                     StatsScreen(
                         onOpenTopic = { navController.navigate(Routes.topic(it.name)) },
                         onOpenDetail = { id -> navController.navigate(Routes.detail(id)) },
+                        onOpenHole = { key -> navController.navigate(Routes.hole(key)) },
                     )
                 }
             }
