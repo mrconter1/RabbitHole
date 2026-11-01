@@ -48,6 +48,7 @@ fun StatsScreen(
     onOpenCategory: (variant: CategoryVariant, key: String) -> Unit,
     onOpenDetail: (articleId: String) -> Unit,
     onOpenHole: (key: Long) -> Unit,
+    onOpenTopRead: () -> Unit,
 ) {
     val container = rememberContainer()
     val vm: StatsViewModel = viewModel(
@@ -80,6 +81,7 @@ fun StatsScreen(
                 modifier = Modifier.padding(start = 16.dp, top = 24.dp, bottom = 4.dp))
             s.records.forEach { r ->
                 RecordRow(r, onClick = when {
+                    r.opensTopRead -> onOpenTopRead
                     r.articleId != null -> { { onOpenDetail(r.articleId) } }
                     r.holeKey != null -> { { onOpenHole(r.holeKey) } }
                     else -> null

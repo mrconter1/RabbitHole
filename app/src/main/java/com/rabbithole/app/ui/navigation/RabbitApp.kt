@@ -39,6 +39,7 @@ import com.rabbithole.app.feature.settings.SettingsScreen
 import com.rabbithole.app.feature.stats.CategoryVariant
 import com.rabbithole.app.feature.stats.CategoryScreen
 import com.rabbithole.app.feature.stats.StatsScreen
+import com.rabbithole.app.feature.stats.TopReadScreen
 
 @Composable
 fun RabbitApp() {
@@ -137,8 +138,15 @@ fun RabbitApp() {
                         onOpenCategory = { v, key -> navController.navigate(Routes.category(v.name, key)) },
                         onOpenDetail = { id -> navController.navigate(Routes.detail(id)) },
                         onOpenHole = { key -> navController.navigate(Routes.hole(key)) },
+                        onOpenTopRead = { navController.navigate(Routes.TOP_READ) },
                     )
                 }
+            }
+            composable(Routes.TOP_READ) {
+                TopReadScreen(
+                    onBack = { navController.popBackStack() },
+                    onOpenDetail = { id -> navController.navigate(Routes.detail(id)) },
+                )
             }
             composable(
                 route = Routes.CATEGORY,

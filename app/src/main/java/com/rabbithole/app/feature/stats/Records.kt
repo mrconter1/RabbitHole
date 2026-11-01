@@ -24,6 +24,8 @@ data class RecordStat(
     val detail: String,
     val articleId: String? = null,
     val holeKey: Long? = null,
+    /** Tapping opens the top-25 longest-read list instead of a single article. */
+    val opensTopRead: Boolean = false,
 )
 
 /**
@@ -46,7 +48,7 @@ fun computeRecords(
     // Most time on one article, all visits together.
     val perArticle = sorted.groupBy { canonicalId(it.articleId) }.mapValues { (_, s) -> s.sumOf { it.engagedMs } }
     perArticle.maxByOrNull { it.value }?.let { (id, ms) ->
-        out += RecordStat("Longest-read article", ms = ms, detail = title(id), articleId = id)
+        out += RecordStat("Longest-read article", ms = ms, detail = "${title(id)} · see top $TOP_READ_COUNT", opensTopRead = true)
     }
 
     // Sittings: reading with no break longer than SITTING_GAP_MS, across articles.
