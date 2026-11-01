@@ -67,6 +67,18 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.core.graphics.drawable.toBitmap
+import coil.imageLoader
+import coil.request.ImageRequest
+import coil.request.SuccessResult
 import coil.compose.AsyncImage
 import coil.compose.SubcomposeAsyncImage
 import com.rabbithole.app.ui.common.isSvgDerived
@@ -109,6 +121,21 @@ fun GraphCanvas(
     val currentGraph by rememberUpdatedState(graph)
     val currentMapTap by rememberUpdatedState(onMapNodeTap)
     val textMeasurer = rememberTextMeasurer()
+
+    // Map mode: lead images decoded once, small, into plain bitmaps that the canvas
+    // paints inside each circle. No image composable per node, so panning stays smooth.
+    val thumbs = remember { mutableStateMapOf<String, ImageBitmap>() }
+    val context = LocalContext.current
+    LaunchedEffect(mapMode, graph) {
+        if (!mapMode) return@LaunchedEffect
+        val loader = context.imageLoader
+        graph.nodes.mapNotNull { it.thumbnailUrl }.distinct().filter { it !in thumbs }.forEach { url ->
+            val result = loader.execute(
+                ImageRequest.Builder(context).data(url).size(160).allowHardware(false).build()
+            )
+            (result as? SuccessResult)?.drawable?.toBitmap()?.asImageBitmap()?.let { thumbs[url] = it }
+        }
+    }
     val bridgeColor = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.7f)
     val labelColor = MaterialTheme.colorScheme.onSurface
 
@@ -416,6 +443,21 @@ fun GraphCanvas(
                         c.y < -r - 60f || c.y > size.height + r + 60f) return@forEach
                     val topicColor = Color(node.topic.colorArgb)
                     drawCircle(topicColor.copy(alpha = 0.35f), r, c)
+                    val img = node.thumbnailUrl?.let { thumbs[it] }
+                    if (img != null && r > 12f) {
+                        // Center-crop the picture to a square, clipped to the circle.
+                        val side = minOf(img.width, img.height)
+                        val circle = Path().apply { addOval(Rect(c, r)) }
+                        clipPath(circle) {
+                            drawImage(
+                                img,
+                                srcOffset = IntOffset((img.width - side) / 2, (img.height - side) / 2),
+                                srcSize = IntSize(side, side),
+                                dstOffset = IntOffset((c.x - r).toInt(), (c.y - r).toInt()),
+                                dstSize = IntSize((2 * r).toInt(), (2 * r).toInt()),
+                            )
+                        }
+                    }
                     drawCircle(topicColor, r, c, style = Stroke(width = (2.5f * scale).coerceIn(1.5f, 5f)))
                     if (node.otherHoles > 0) drawCircle(bridgeColor, r * 0.28f, c)
                     // Labels only once they are big enough to read.
