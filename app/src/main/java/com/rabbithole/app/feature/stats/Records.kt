@@ -8,8 +8,12 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 
-/** Breaks shorter than this (an idle pause, switching article) keep one sitting going. */
-const val SITTING_GAP_MS = 5 * 60_000L
+/**
+ * Breaks shorter than this (screen off, the idle timer, a quick detour) keep one reading
+ * or sitting going. 10 min, so a 6-minute pause in the middle of an article still counts
+ * as the same reading.
+ */
+const val SITTING_GAP_MS = 10 * 60_000L
 
 /** One personal record. [ms] or [count] is the headline number; tapping opens [articleId] or [holeKey]. */
 data class RecordStat(

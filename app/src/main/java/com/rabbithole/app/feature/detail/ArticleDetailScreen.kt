@@ -41,6 +41,7 @@ import com.rabbithole.app.data.ReadingRepository
 import com.rabbithole.app.data.local.ArticleEntity
 import com.rabbithole.app.data.local.ReadingSessionEntity
 import com.rabbithole.app.di.containerFactory
+import com.rabbithole.app.feature.stats.SITTING_GAP_MS
 import com.rabbithole.app.di.rememberContainer
 import com.rabbithole.app.ui.common.formatDuration
 import kotlinx.coroutines.flow.SharingStarted
@@ -58,11 +59,34 @@ class ArticleDetailViewModel(
     val article: StateFlow<ArticleEntity?> =
         repo.observeArticle(articleId).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
     /**
-     * Sessions worth showing: under a second is a page flicked past (it rounds to "0s").
-     * They stay in the database and still count towards totals; they are only hidden here.
+     * Readings as a person would count them: the stored rows are the stretches between
+     * pauses (screen off, idle timer, a quick detour), so stretches with breaks shorter
+     * than [SITTING_GAP_MS] are merged into one reading. Readings under a second (a page
+     * flicked past) are hidden. The raw rows are untouched in the database.
      */
-    val sessions: StateFlow<List<ReadingSessionEntity>> =
-        repo.observeSessionsFor(articleId).map { all -> all.filter { it.engagedMs >= 1_000 } }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val sessions: StateFlow<List<MergedReading>> =
+        repo.observeSessionsFor(articleId).map { all -> mergeReadings(all).filter { it.engagedMs >= 1_000 } }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+}
+
+data class MergedReading(val startedAt: Long, val endedAt: Long, val engagedMs: Long, val parts: Int)
+
+/** Newest first. */
+fun mergeReadings(sessions: List<ReadingSessionEntity>): List<MergedReading> {
+    val out = ArrayList<MergedReading>()
+    for (s in sessions.sortedBy { it.startedAt }) {
+        val last = out.lastOrNull()
+        if (last != null && s.startedAt - last.endedAt <= SITTING_GAP_MS) {
+            out[out.lastIndex] = last.copy(
+                endedAt = maxOf(last.endedAt, s.endedAt),
+                engagedMs = last.engagedMs + s.engagedMs,
+                parts = last.parts + 1,
+            )
+        } else {
+            out += MergedReading(s.startedAt, s.endedAt, s.engagedMs, 1)
+        }
+    }
+    return out.reversed()
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -80,6 +104,7 @@ fun ArticleDetailScreen(
     val article by vm.article.collectAsStateWithLifecycle()
     val sessions by vm.sessions.collectAsStateWithLifecycle()
     val dateFmt = remember { SimpleDateFormat("d MMM yyyy, HH:mm", Locale.getDefault()) }
+    val timeFmt = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
 
     Scaffold(
         topBar = {
@@ -141,7 +166,7 @@ fun ArticleDetailScreen(
                         modifier = Modifier.padding(top = 16.dp),
                     ) { Text("Open article") }
                     Text(
-                        "Reading sessions (${sessions.size})",
+                        "Readings (${sessions.size})",
                         style = MaterialTheme.typography.titleLarge,
                         modifier = Modifier.padding(top = 24.dp, bottom = 4.dp),
                     )
@@ -152,7 +177,19 @@ fun ArticleDetailScreen(
                     Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Text(dateFmt.format(Date(s.startedAt)), style = MaterialTheme.typography.bodyMedium)
+                    Column {
+                        Text(
+                            dateFmt.format(Date(s.startedAt)) + "–" + timeFmt.format(Date(s.endedAt)),
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        if (s.parts > 1) {
+                            Text(
+                                "${s.parts} stretches, short breaks not counted",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
                     Text(formatDuration(s.engagedMs), style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.primary)
                 }
