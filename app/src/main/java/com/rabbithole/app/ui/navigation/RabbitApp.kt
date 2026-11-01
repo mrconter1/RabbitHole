@@ -36,6 +36,8 @@ import com.rabbithole.app.feature.holes.HoleDetailScreen
 import com.rabbithole.app.feature.holes.HolesScreen
 import com.rabbithole.app.feature.home.HomeScreen
 import com.rabbithole.app.feature.settings.SettingsScreen
+import com.rabbithole.app.feature.graph.Topic
+import com.rabbithole.app.feature.stats.CategoryScreen
 import com.rabbithole.app.feature.stats.StatsScreen
 
 @Composable
@@ -129,7 +131,26 @@ fun RabbitApp() {
                     onOpenDetail = { id -> navController.navigate(Routes.detail(id)) },
                 )
             }
-            composable(Routes.STATS) { Box(Modifier.padding(padding)) { StatsScreen() } }
+            composable(Routes.STATS) {
+                Box(Modifier.padding(padding)) {
+                    StatsScreen(
+                        onOpenTopic = { navController.navigate(Routes.topic(it.name)) },
+                        onOpenDetail = { id -> navController.navigate(Routes.detail(id)) },
+                    )
+                }
+            }
+            composable(
+                route = Routes.TOPIC,
+                arguments = listOf(navArgument("name") { type = NavType.StringType }),
+            ) { entry ->
+                val topic = entry.arguments?.getString("name")
+                    ?.let { n -> Topic.entries.firstOrNull { it.name == n } } ?: return@composable
+                CategoryScreen(
+                    topic = topic,
+                    onBack = { navController.popBackStack() },
+                    onOpenDetail = { id -> navController.navigate(Routes.detail(id)) },
+                )
+            }
             composable(Routes.SETTINGS) { Box(Modifier.padding(padding)) { SettingsScreen() } }
 
             composable(

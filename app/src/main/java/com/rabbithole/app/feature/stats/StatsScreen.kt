@@ -15,6 +15,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material3.Icon
+import com.rabbithole.app.feature.graph.Topic
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
@@ -35,7 +40,10 @@ import com.rabbithole.app.di.rememberContainer
 import com.rabbithole.app.ui.common.FloatingScrollbar
 
 @Composable
-fun StatsScreen() {
+fun StatsScreen(
+    onOpenTopic: (Topic) -> Unit,
+    onOpenDetail: (articleId: String) -> Unit,
+) {
     val container = rememberContainer()
     val vm: StatsViewModel = viewModel(
         factory = containerFactory(container) { StatsViewModel(it.readingRepository, it.settingsRepository, it.eventLog, it.topicFetcher) },
@@ -69,7 +77,7 @@ fun StatsScreen() {
         if (s.topics.isNotEmpty()) {
             Text("By topic", style = MaterialTheme.typography.titleLarge,
                 modifier = Modifier.padding(start = 16.dp, top = 24.dp, bottom = 10.dp))
-            TopicBreakdown(s.topics)
+            TopicBreakdown(s.topics, onOpenTopic)
         }
     }
     FloatingScrollbar(
@@ -104,7 +112,7 @@ private fun StatCard(
 }
 
 @Composable
-private fun TopicBreakdown(topics: List<TopicStat>) {
+private fun TopicBreakdown(topics: List<TopicStat>, onOpenTopic: (Topic) -> Unit) {
     // Stacked share-of-time bar.
     val withTime = topics.filter { it.fraction > 0f }
     if (withTime.isNotEmpty()) {
@@ -128,7 +136,8 @@ private fun TopicBreakdown(topics: List<TopicStat>) {
     Column(Modifier.padding(top = 8.dp)) {
         topics.forEach { t ->
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 7.dp),
+                Modifier.fillMaxWidth().clickable { onOpenTopic(t.topic) }
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(
@@ -147,6 +156,11 @@ private fun TopicBreakdown(topics: List<TopicStat>) {
                         if (t.articles == 1) "article" else "articles",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Icon(
+                    Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }

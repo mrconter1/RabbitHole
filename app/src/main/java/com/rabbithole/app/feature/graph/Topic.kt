@@ -221,4 +221,31 @@ class TopicResolver(events: List<EventEntity>) {
         return wiki[article.id.replace('_', ' ')]?.let(::topicFromWiki)
             ?: classifyTopic(article.displayTitle, article.description)
     }
+
+    /**
+     * Finer label inside the article's category, from the same Wikipedia scores:
+     * a region for Places ("Western Europe"), the field for People ("Sports"), and the
+     * best specific label in the category otherwise ("Physics", "Space").
+     */
+    fun subtopicOf(article: ArticleEntity): String {
+        val scores = wiki[article.id.replace('_', ' ')] ?: return NOT_LABELLED
+        val topic = topicOf(article)
+        val labels = scores.map { it.first }
+        val pick = when (topic) {
+            Topic.Places -> labels.firstOrNull { it.startsWith("Geography") }
+            Topic.People -> labels.firstOrNull {
+                !it.startsWith("Culture.Biography") && !it.startsWith("Geography") && !isGenericWikiTopic(it)
+            }
+            else -> labels.firstOrNull { !isGenericWikiTopic(it) && wikiTopicToTopic(it) == topic }
+        }
+        return pick?.let(::prettyWikiLabel) ?: "General"
+    }
+
+    companion object {
+        const val NOT_LABELLED = "Not labelled yet"
+    }
 }
+
+/** "Geography.Regions.Europe.Western_Europe" -> "Western Europe", "STEM.Medicine_&_Health" -> "Medicine & Health". */
+fun prettyWikiLabel(label: String): String =
+    label.substringAfterLast('.').removeSuffix("*").replace('_', ' ')
