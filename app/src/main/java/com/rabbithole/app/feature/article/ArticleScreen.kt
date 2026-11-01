@@ -236,6 +236,8 @@ fun ArticleScreen(
                         scrollProgress = p; scrollThumb = t; scrollTick++; activityTick++
                         vm.onScrollChanged(p)
                     },
+                    onStructure = vm::onStructure,
+                    onViewport = vm::onViewport,
                     modifier = Modifier.fillMaxSize(),
                 )
             }

@@ -142,6 +142,20 @@ class ArticleViewModel(
      */
     val currentScrollProgress: Float get() = latestScrollProgress
 
+    private var structureLogged = false
+
+    /** The page's reading blocks; logged once per visit so viewport indexes can be resolved later. */
+    fun onStructure(json: String) {
+        if (structureLogged) return
+        structureLogged = true
+        log(EventType.ARTICLE_STRUCTURE, text = json)
+    }
+
+    /** Which blocks are on screen once a scroll settles. Recorded only, not used yet. */
+    fun onViewport(first: Int, last: Int) {
+        log(EventType.VIEWPORT, text = "$first:$last")
+    }
+
     /** Called by the screen as the WebView reports scroll; also persisted throttled. */
     fun onScrollChanged(progress: Float) {
         latestScrollProgress = progress

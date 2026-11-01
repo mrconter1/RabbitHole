@@ -46,6 +46,8 @@ object EventType {
     const val READ_RESUME = "read_resume"       // text = reason
     const val READ_PAUSE = "read_pause"         // text = reason, value = engaged ms of the interval
     const val SCROLL = "scroll"                 // value = fraction 0..1 (throttled)
+    const val ARTICLE_STRUCTURE = "article_structure" // text = JSON {sections:[...], blocks:[[tag, words, sectionIdx]...]}, once per visit
+    const val VIEWPORT = "viewport"             // text = "first:last" block indexes on screen after a scroll settles
     const val LINK_PREVIEW = "link_preview"     // text = linked title
     const val BACK = "back"
     const val FORWARD = "forward"

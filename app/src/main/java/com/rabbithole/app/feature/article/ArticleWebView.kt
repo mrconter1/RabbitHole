@@ -67,6 +67,10 @@ fun ArticleWebView(
     onImageClick: (src: String) -> Unit,
     onSections: (List<Section>) -> Unit,
     onScroll: (progress: Float, thumbFraction: Float) -> Unit,
+    /** Once per load: the article's reading blocks as JSON (see INJECT_JS). */
+    onStructure: (json: String) -> Unit = {},
+    /** After each scroll settles: first and last block index on screen (-1 if none). */
+    onViewport: (first: Int, last: Int) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     val styled = remember(html, dark, textScalePercent) {
@@ -100,6 +104,18 @@ fun ArticleWebView(
                     fun onImageClick(src: String) {
                         val full = normalizeUrl(src)
                         post { onImageClick(full) }
+                    }
+
+                    @JavascriptInterface
+                    fun onStructure(json: String) {
+                        post { onStructure(json) }
+                    }
+
+                    @JavascriptInterface
+                    fun onViewport(first: String, last: String) {
+                        val f = first.toIntOrNull() ?: return
+                        val l = last.toIntOrNull() ?: return
+                        post { onViewport(f, l) }
                     }
 
                     @JavascriptInterface
@@ -272,6 +288,43 @@ private const val INJECT_JS = """
     }
     window.addEventListener('scroll', rhReportScroll, {passive:true});
     rhReportScroll();
+
+    // Reading blocks: paragraphs, list items, headings, quotes, figures and tables
+    // that are actually shown, in page order, with word count and section index.
+    // Reported once; afterwards only block indexes travel, keeping events small.
+    var sel = 'p, li, h2, h3, blockquote, figure, table';
+    var cand = document.querySelectorAll(sel);
+    var blocks = [], meta = [], sections = ['(intro)'], sec = 0;
+    for (var q = 0; q < cand.length; q++) {
+      var el = cand[q];
+      if (el.parentElement && el.parentElement.closest && el.parentElement.closest(sel)) continue; // nested
+      if (!el.offsetHeight) continue; // hidden (navboxes, collapsed rows)
+      var tag = el.tagName.toLowerCase();
+      if (tag === 'h2') { sections.push((el.textContent || '').trim()); sec = sections.length - 1; }
+      var words = ((el.textContent || '').trim().match(/\S+/g) || []).length;
+      blocks.push(el);
+      meta.push([tag, words, sec]);
+    }
+    if (window.RabbitBridge) RabbitBridge.onStructure(JSON.stringify({sections: sections, blocks: meta}));
+
+    var lastVp = '';
+    function rhReportViewport(){
+      var h = window.innerHeight, first = -1, last = -1;
+      for (var k = 0; k < blocks.length; k++) {
+        var r = blocks[k].getBoundingClientRect();
+        if (r.bottom > 0 && r.top < h) { if (first < 0) first = k; last = k; }
+        else if (first >= 0) break; // blocks are in page order: past the screen
+      }
+      var key = first + ':' + last;
+      if (key === lastVp) return;
+      lastVp = key;
+      if (window.RabbitBridge) RabbitBridge.onViewport(String(first), String(last));
+    }
+    var vpTimer = null;
+    window.addEventListener('scroll', function(){
+      clearTimeout(vpTimer); vpTimer = setTimeout(rhReportViewport, 400); // after the scroll settles
+    }, {passive:true});
+    setTimeout(rhReportViewport, 1200); // after the position restore
   } catch(e) {}
 })();
 """
