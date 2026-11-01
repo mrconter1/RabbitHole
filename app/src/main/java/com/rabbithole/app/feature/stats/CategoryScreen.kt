@@ -5,14 +5,13 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -41,7 +40,6 @@ import com.rabbithole.app.data.ReadingRepository
 import com.rabbithole.app.data.local.ArticleEntity
 import com.rabbithole.app.di.containerFactory
 import com.rabbithole.app.di.rememberContainer
-import com.rabbithole.app.feature.graph.Topic
 import com.rabbithole.app.feature.graph.TopicResolver
 import com.rabbithole.app.ui.common.ArticleThumb
 import com.rabbithole.app.ui.common.formatDuration
@@ -50,54 +48,62 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 
-data class SubtopicStat(val name: String, val engagedMs: Long, val articles: Int)
-
 data class CategoryUi(
     val totalMs: Long = 0,
-    val subtopics: List<SubtopicStat> = emptyList(),
-    /** Most read first. */
-    val articles: List<Pair<ArticleEntity, String>> = emptyList(),
+    val count: Int = 0,
+    /** Level-2 groups with their articles, most read first. */
+    val groups: List<CategoryGroup> = emptyList(),
+    /** Region tag per article id, where Wikipedia gives one. */
+    val regions: Map<String, String> = emptyMap(),
 )
 
-class CategoryViewModel(topic: Topic, repo: ReadingRepository, eventLog: EventLog) : ViewModel() {
+class CategoryViewModel(
+    variant: CategoryVariant,
+    key: String,
+    repo: ReadingRepository,
+    eventLog: EventLog,
+) : ViewModel() {
     val ui: StateFlow<CategoryUi> = combine(repo.observeAllArticles(), eventLog.observeAll()) { articles, events ->
-        val topics = TopicResolver(events)
-        val mine = articles.filter { topics.topicOf(it) == topic }
-            .map { it to topics.fieldOf(it) }
-            .sortedByDescending { it.first.totalEngagedMs }
+        val r = TopicResolver(events)
+        val groups = subGroups(articles, r, variant, key)
+        val all = groups.flatMap { it.articles }
         CategoryUi(
-            totalMs = mine.sumOf { it.first.totalEngagedMs },
-            subtopics = mine.groupBy { it.second }
-                .map { (name, list) -> SubtopicStat(name, list.sumOf { it.first.totalEngagedMs }, list.size) }
-                .sortedWith(compareByDescending<SubtopicStat> { it.engagedMs }.thenByDescending { it.articles }),
-            articles = mine,
+            totalMs = groups.sumOf { it.engagedMs },
+            count = all.size,
+            groups = groups,
+            regions = all.mapNotNull { a -> r.regionOf(a)?.let { a.id to it } }.toMap(),
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), CategoryUi())
 }
 
+/**
+ * One level-1 category: its level-2 groups as sections, each listing its articles by
+ * reading time, with a region tag where known.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CategoryScreen(
-    topic: Topic,
+    variant: CategoryVariant,
+    key: String,
     onBack: () -> Unit,
     onOpenDetail: (articleId: String) -> Unit,
 ) {
     val container = rememberContainer()
     val vm: CategoryViewModel = viewModel(
-        key = "category:${topic.name}",
-        factory = containerFactory(container) { CategoryViewModel(topic, it.readingRepository, it.eventLog) },
+        key = "category:${variant.name}:$key",
+        factory = containerFactory(container) { CategoryViewModel(variant, key, it.readingRepository, it.eventLog) },
     )
     val ui by vm.ui.collectAsStateWithLifecycle()
-    val color = Color(topic.colorArgb)
+    val title = topLevelLabel(variant, key)?.first ?: key
 
     Scaffold(
         topBar = {
             TopAppBar(
                 title = {
                     Column {
-                        Text(topic.label)
+                        Text(title)
                         Text(
-                            "${formatDuration(ui.totalMs)} · ${ui.articles.size} articles",
+                            "${formatDuration(ui.totalMs)} · ${ui.count} articles · ${variant.label}",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -112,63 +118,57 @@ fun CategoryScreen(
         },
     ) { padding ->
         LazyColumn(Modifier.fillMaxSize().padding(padding)) {
-            if (ui.subtopics.isNotEmpty()) {
-                item {
-                    Text("Subcategories", style = MaterialTheme.typography.titleLarge,
-                        modifier = Modifier.padding(start = 16.dp, top = 8.dp, bottom = 8.dp))
-                }
-                val max = (ui.subtopics.maxOf { it.engagedMs }).coerceAtLeast(1L)
-                items(ui.subtopics, key = { "s:" + it.name }) { s ->
-                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(s.name, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-                            Text(
-                                "${formatDuration(s.engagedMs)} · ${s.articles}",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Box(
-                            Modifier.padding(top = 4.dp).fillMaxWidth().height(6.dp)
-                                .clip(RoundedCornerShape(3.dp))
-                                .background(MaterialTheme.colorScheme.surfaceVariant),
-                        ) {
-                            Box(
-                                Modifier.fillMaxHeight()
-                                    .fillMaxWidth((s.engagedMs.toFloat() / max).coerceAtLeast(0.02f))
-                                    .background(color),
-                            )
-                        }
+            ui.groups.forEach { g ->
+                item(key = "g:" + g.key) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(Modifier.size(10.dp).clip(CircleShape).background(Color(g.colorArgb)))
+                        Text("  " + g.label, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                        Text(
+                            "${formatDuration(g.engagedMs)} · ${g.articles.size}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
-            }
-            item {
-                Text("Most read", style = MaterialTheme.typography.titleLarge,
-                    modifier = Modifier.padding(start = 16.dp, top = 20.dp, bottom = 8.dp))
-            }
-            items(ui.articles, key = { "a:" + it.first.id }) { (a, sub) ->
-                Row(
-                    Modifier.fillMaxWidth().clickable { onOpenDetail(a.id) }
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    ArticleThumb(
-                        title = a.displayTitle,
-                        url = a.thumbnailUrl,
-                        modifier = Modifier.size(48.dp).clip(RoundedCornerShape(10.dp)),
-                        monogramSize = 20.sp,
-                    )
-                    Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                        Text(a.displayTitle, style = MaterialTheme.typography.titleSmall,
-                            maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Text(sub, style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    Text(formatDuration(a.totalEngagedMs), style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.primary)
+                items(g.articles, key = { g.key + "|" + it.id }) { a ->
+                    ArticleRow(a, ui.regions[a.id], onClick = { onOpenDetail(a.id) })
                 }
             }
             item { Box(Modifier.padding(24.dp)) }
         }
+    }
+}
+
+@Composable
+private fun ArticleRow(a: ArticleEntity, region: String?, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        ArticleThumb(
+            title = a.displayTitle,
+            url = a.thumbnailUrl,
+            modifier = Modifier.size(48.dp).clip(RoundedCornerShape(10.dp)),
+            monogramSize = 20.sp,
+        )
+        Column(Modifier.weight(1f).padding(start = 12.dp)) {
+            Text(a.displayTitle, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (region != null) {
+                Text(
+                    region,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 2.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .padding(horizontal = 6.dp, vertical = 1.dp),
+                )
+            }
+        }
+        Text(formatDuration(a.totalEngagedMs), style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.primary)
     }
 }

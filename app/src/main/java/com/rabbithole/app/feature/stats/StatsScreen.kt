@@ -19,7 +19,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material3.Icon
-import com.rabbithole.app.feature.graph.Topic
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
@@ -43,7 +45,7 @@ import androidx.compose.ui.text.style.TextOverflow
 
 @Composable
 fun StatsScreen(
-    onOpenTopic: (Topic) -> Unit,
+    onOpenCategory: (variant: CategoryVariant, key: String) -> Unit,
     onOpenDetail: (articleId: String) -> Unit,
     onOpenHole: (key: Long) -> Unit,
 ) {
@@ -89,10 +91,27 @@ fun StatsScreen(
             modifier = Modifier.padding(start = 16.dp, top = 24.dp, bottom = 8.dp))
         WeeklyChart(s)
 
-        if (s.topics.isNotEmpty()) {
-            Text("By topic", style = MaterialTheme.typography.titleLarge,
-                modifier = Modifier.padding(start = 16.dp, top = 24.dp, bottom = 10.dp))
-            TopicBreakdown(s.topics, onOpenTopic)
+        if (s.groups.isNotEmpty()) {
+            Text("Categories", style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier.padding(start = 16.dp, top = 24.dp, bottom = 6.dp))
+            // Variant switch, to compare ways of arranging the two levels.
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+                CategoryVariant.entries.forEachIndexed { i, v ->
+                    SegmentedButton(
+                        selected = s.variant == v,
+                        onClick = { vm.setVariant(v) },
+                        shape = SegmentedButtonDefaults.itemShape(i, CategoryVariant.entries.size),
+                        icon = {},
+                    ) { Text(v.label.substringBefore(" ›"), maxLines = 1) }
+                }
+            }
+            Text(
+                s.variant.label + ": " + s.variant.description,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 10.dp),
+            )
+            GroupBreakdown(s.groups) { key -> onOpenCategory(s.variant, key) }
         }
     }
     FloatingScrollbar(
@@ -156,31 +175,29 @@ private fun StatCard(
 }
 
 @Composable
-private fun TopicBreakdown(topics: List<TopicStat>, onOpenTopic: (Topic) -> Unit) {
+private fun GroupBreakdown(groups: List<CategoryGroup>, onOpen: (key: String) -> Unit) {
+    val total = groups.sumOf { it.engagedMs }.coerceAtLeast(1L)
     // Stacked share-of-time bar.
-    val withTime = topics.filter { it.fraction > 0f }
-    if (withTime.isNotEmpty()) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp)
-                .height(12.dp)
-                .clip(RoundedCornerShape(6.dp)),
-        ) {
-            withTime.forEach { t ->
-                Box(
-                    Modifier
-                        .weight(t.fraction)
-                        .fillMaxHeight()
-                        .background(Color(t.topic.colorArgb)),
-                )
-            }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .height(12.dp)
+            .clip(RoundedCornerShape(6.dp)),
+    ) {
+        groups.filter { it.engagedMs > 0 }.forEach { g ->
+            Box(
+                Modifier
+                    .weight(g.engagedMs.toFloat() / total)
+                    .fillMaxHeight()
+                    .background(Color(g.colorArgb)),
+            )
         }
     }
     Column(Modifier.padding(top = 8.dp)) {
-        topics.forEach { t ->
+        groups.forEach { g ->
             Row(
-                Modifier.fillMaxWidth().clickable { onOpenTopic(t.topic) }
+                Modifier.fillMaxWidth().clickable { onOpen(g.key) }
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -188,16 +205,16 @@ private fun TopicBreakdown(topics: List<TopicStat>, onOpenTopic: (Topic) -> Unit
                     Modifier
                         .size(10.dp)
                         .clip(CircleShape)
-                        .background(Color(t.topic.colorArgb)),
+                        .background(Color(g.colorArgb)),
                 )
                 Text(
-                    "  " + t.topic.label,
+                    "  " + g.label,
                     style = MaterialTheme.typography.titleSmall,
                     modifier = Modifier.weight(1f),
                 )
                 Text(
-                    "${t.minutes.roundToInt()} min · ${t.articles} " +
-                        if (t.articles == 1) "article" else "articles",
+                    "${(g.engagedMs / 60_000.0).roundToInt()} min · ${g.articles.size} " +
+                        if (g.articles.size == 1) "article" else "articles",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

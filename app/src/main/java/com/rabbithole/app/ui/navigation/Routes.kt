@@ -12,7 +12,7 @@ object Routes {
     const val ARTICLE = "article/{lang}/{title}?from={from}&via={via}"
     const val ARTICLE_DETAIL = "detail/{articleId}"
     const val HOLE = "hole/{key}"
-    const val TOPIC = "topic/{name}"
+    const val CATEGORY = "category/{variant}/{key}"
 
     fun article(lang: String, title: String, fromId: String? = null, via: String): String {
         val t = Uri.encode(title)
@@ -24,7 +24,7 @@ object Routes {
 
     fun hole(key: Long): String = "hole/$key"
 
-    fun topic(name: String): String = "topic/$name"
+    fun category(variant: String, key: String): String = "category/$variant/${Uri.encode(key)}"
 }
 
 /** Top-level destinations shown in the bottom navigation bar. */

@@ -36,7 +36,7 @@ import com.rabbithole.app.feature.holes.HoleDetailScreen
 import com.rabbithole.app.feature.holes.HolesScreen
 import com.rabbithole.app.feature.home.HomeScreen
 import com.rabbithole.app.feature.settings.SettingsScreen
-import com.rabbithole.app.feature.graph.Topic
+import com.rabbithole.app.feature.stats.CategoryVariant
 import com.rabbithole.app.feature.stats.CategoryScreen
 import com.rabbithole.app.feature.stats.StatsScreen
 
@@ -134,20 +134,24 @@ fun RabbitApp() {
             composable(Routes.STATS) {
                 Box(Modifier.padding(padding)) {
                     StatsScreen(
-                        onOpenTopic = { navController.navigate(Routes.topic(it.name)) },
+                        onOpenCategory = { v, key -> navController.navigate(Routes.category(v.name, key)) },
                         onOpenDetail = { id -> navController.navigate(Routes.detail(id)) },
                         onOpenHole = { key -> navController.navigate(Routes.hole(key)) },
                     )
                 }
             }
             composable(
-                route = Routes.TOPIC,
-                arguments = listOf(navArgument("name") { type = NavType.StringType }),
+                route = Routes.CATEGORY,
+                arguments = listOf(
+                    navArgument("variant") { type = NavType.StringType },
+                    navArgument("key") { type = NavType.StringType },
+                ),
             ) { entry ->
-                val topic = entry.arguments?.getString("name")
-                    ?.let { n -> Topic.entries.firstOrNull { it.name == n } } ?: return@composable
+                val variant = entry.arguments?.getString("variant")
+                    ?.let { n -> CategoryVariant.entries.firstOrNull { it.name == n } } ?: return@composable
                 CategoryScreen(
-                    topic = topic,
+                    variant = variant,
+                    key = entry.arguments?.getString("key") ?: return@composable,
                     onBack = { navController.popBackStack() },
                     onOpenDetail = { id -> navController.navigate(Routes.detail(id)) },
                 )

@@ -26,6 +26,8 @@ data class AppSettings(
     /** Seconds without touch/scroll before the reading clock pauses. */
     val idleTimeoutSec: Int = DEFAULT_IDLE_TIMEOUT_SEC,
     val debugMode: Boolean = false,
+    /** Ordinal of feature.stats.CategoryVariant: how Stats arranges categories. */
+    val categoryVariant: Int = 0,
 )
 
 const val DEFAULT_IDLE_TIMEOUT_SEC = 60
@@ -42,6 +44,7 @@ class SettingsRepository(private val context: Context) {
         val avgWpm = intPreferencesKey("avg_wpm")
         val idleTimeoutSec = intPreferencesKey("idle_timeout_sec")
         val debugMode = booleanPreferencesKey("debug_mode")
+        val categoryVariant = intPreferencesKey("category_variant")
     }
 
     val settings: Flow<AppSettings> = context.dataStore.data.map { p ->
@@ -55,6 +58,7 @@ class SettingsRepository(private val context: Context) {
             avgWpm = p[Keys.avgWpm] ?: 220,
             idleTimeoutSec = p[Keys.idleTimeoutSec] ?: DEFAULT_IDLE_TIMEOUT_SEC,
             debugMode = p[Keys.debugMode] ?: false,
+            categoryVariant = p[Keys.categoryVariant] ?: 0,
         )
     }
 
@@ -66,5 +70,6 @@ class SettingsRepository(private val context: Context) {
     suspend fun setHomeLang(v: String) = context.dataStore.edit { it[Keys.homeLang] = v }
     suspend fun setAvgWpm(v: Int) = context.dataStore.edit { it[Keys.avgWpm] = v }
     suspend fun setIdleTimeoutSec(v: Int) = context.dataStore.edit { it[Keys.idleTimeoutSec] = v }
+    suspend fun setCategoryVariant(v: Int) = context.dataStore.edit { it[Keys.categoryVariant] = v }
     suspend fun setDebugMode(v: Boolean) = context.dataStore.edit { it[Keys.debugMode] = v }
 }

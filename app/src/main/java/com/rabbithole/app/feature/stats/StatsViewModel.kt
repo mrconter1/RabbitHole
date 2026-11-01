@@ -21,14 +21,6 @@ import java.util.Calendar
 
 data class DayBar(val label: String, val minutes: Double)
 
-data class TopicStat(
-    val topic: Topic,
-    val minutes: Double,
-    val articles: Int,
-    /** Share of total engaged time, 0..1. */
-    val fraction: Float,
-)
-
 data class StatsUi(
     val totalMinutes: Double = 0.0,
     val articleCount: Int = 0,
@@ -37,7 +29,9 @@ data class StatsUi(
     val books: Double = 0.0,
     val streakDays: Int = 0,
     val weekly: List<DayBar> = emptyList(),
-    val topics: List<TopicStat> = emptyList(),
+    val variant: CategoryVariant = CategoryVariant.SubjectKind,
+    /** Level-1 category groups for [variant], most read first. */
+    val groups: List<CategoryGroup> = emptyList(),
     val records: List<RecordStat> = emptyList(),
 )
 
@@ -46,7 +40,7 @@ private const val WORDS_PER_BOOK = 90_000.0
 
 class StatsViewModel(
     repo: ReadingRepository,
-    settingsRepo: SettingsRepository,
+    private val settingsRepo: SettingsRepository,
     eventLog: EventLog,
     topicFetcher: TopicFetcher,
     classifier: LegacyEdgeClassifier,
@@ -63,6 +57,7 @@ class StatsViewModel(
         // under a non-canonical id ("Falkland_Islands") before ids were normalized.
         val minutes = sessions.sumOf { it.engagedMs } / 60_000.0
         val topicResolver = TopicResolver(events)
+        val variant = CategoryVariant.entries.getOrElse(settings.categoryVariant) { CategoryVariant.SubjectKind }
         val wordsRead = (minutes * settings.avgWpm).toLong()
         StatsUi(
             totalMinutes = minutes,
@@ -72,7 +67,8 @@ class StatsViewModel(
             books = wordsRead / WORDS_PER_BOOK,
             streakDays = computeStreak(sessions),
             weekly = computeWeekly(sessions),
-            topics = computeTopics(articles, topicResolver),
+            variant = variant,
+            groups = topLevelGroups(articles, topicResolver, variant),
             records = computeRecords(
                 sessions, articles,
                 buildRabbitHoles(articles, sessions, events, classifier.verdicts(events)),
@@ -80,27 +76,12 @@ class StatsViewModel(
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), StatsUi())
 
+    fun setVariant(v: CategoryVariant) = viewModelScope.launch { settingsRepo.setCategoryVariant(v.ordinal) }
+
     init {
         viewModelScope.launch { runCatching { topicFetcher.fetchMissing(); topicFetcher.fetchMissingClasses() } }
     }
 
-    /** Reading time and article counts grouped by classified topic, largest first. */
-    private fun computeTopics(articles: List<ArticleEntity>, topics: TopicResolver): List<TopicStat> {
-        if (articles.isEmpty()) return emptyList()
-        val totalMs = articles.sumOf { it.totalEngagedMs }.coerceAtLeast(1L)
-        return articles
-            .groupBy { topics.topicOf(it) }
-            .map { (topic, group) ->
-                val ms = group.sumOf { it.totalEngagedMs }
-                TopicStat(
-                    topic = topic,
-                    minutes = ms / 60_000.0,
-                    articles = group.size,
-                    fraction = (ms.toDouble() / totalMs).toFloat(),
-                )
-            }
-            .sortedWith(compareByDescending<TopicStat> { it.minutes }.thenByDescending { it.articles })
-    }
 
     private fun dayKey(cal: Calendar): Long {
         val c = cal.clone() as Calendar
