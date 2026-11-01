@@ -45,6 +45,7 @@ import com.rabbithole.app.di.rememberContainer
 import com.rabbithole.app.ui.common.formatDuration
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -56,8 +57,12 @@ class ArticleDetailViewModel(
 ) : ViewModel() {
     val article: StateFlow<ArticleEntity?> =
         repo.observeArticle(articleId).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+    /**
+     * Sessions worth showing: under a second is a page flicked past (it rounds to "0s").
+     * They stay in the database and still count towards totals; they are only hidden here.
+     */
     val sessions: StateFlow<List<ReadingSessionEntity>> =
-        repo.observeSessionsFor(articleId).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        repo.observeSessionsFor(articleId).map { all -> all.filter { it.engagedMs >= 1_000 } }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
