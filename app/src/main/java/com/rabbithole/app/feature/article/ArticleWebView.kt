@@ -89,6 +89,8 @@ fun ArticleWebView(
                 settings.loadWithOverviewMode = true
                 settings.useWideViewPort = true // honour the viewport meta (device width)
                 isHorizontalScrollBarEnabled = false
+                // No stretch effect when pulling past the top or bottom of the article.
+                overScrollMode = android.view.View.OVER_SCROLL_NEVER
                 settings.textZoom = textScalePercent
                 settings.loadsImagesAutomatically = true
                 settings.blockNetworkImage = false
@@ -364,7 +366,7 @@ private fun buildStyledHtml(raw: String, dark: Boolean, @Suppress("UNUSED_PARAME
            leaving empty space to scroll sideways into. html's overflow goes to the
            viewport; body uses clip (not hidden) so it does not become its own scroller
            and window scrolling, which the reading position relies on, keeps working. */
-        html{overflow-x:hidden;width:100%;}
+        html{overflow-x:hidden;width:100%;overscroll-behavior:none;}
         body{overflow-x:clip;box-sizing:border-box;width:100%;max-width:100%;}
         div,section,p,ul,ol,dl,figure,pre,video,iframe,svg,.gallery,.mwe-math-element{
           max-width:100% !important;box-sizing:border-box;}

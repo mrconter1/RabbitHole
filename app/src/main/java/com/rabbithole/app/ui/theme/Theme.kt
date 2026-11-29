@@ -71,6 +71,12 @@ fun RabbitholeTheme(
         colorScheme = if (dark) DarkColors else LightColors,
         typography = RabbitTypography,
         shapes = RabbitShapes,
-        content = content,
-    )
+    ) {
+        // No stretch/glow when a list is pulled past its end, anywhere in the app.
+        @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+        androidx.compose.runtime.CompositionLocalProvider(
+            androidx.compose.foundation.LocalOverscrollConfiguration provides null,
+            content = content,
+        )
+    }
 }
