@@ -358,7 +358,8 @@ private fun buildStyledHtml(raw: String, dark: Boolean, @Suppress("UNUSED_PARAME
     val surface = if (dark) "#17161D" else "#FFFFFF"
     val style = """
         <style>
-        html,body{background:$bg;color:$fg;margin:0;padding:12px 6px 96px 6px;
+        html{background:$bg;margin:0;padding:0;}
+        body{background:$bg;color:$fg;margin:0;padding:12px 6px 96px 6px;
           font-family:-apple-system,Roboto,'Segoe UI',sans-serif;line-height:1.6;font-size:17px;
           -webkit-text-size-adjust:none;word-wrap:break-word;overflow-wrap:break-word;}
         /* The page must never be wider than the phone: anything too wide (galleries,
@@ -366,7 +367,10 @@ private fun buildStyledHtml(raw: String, dark: Boolean, @Suppress("UNUSED_PARAME
            leaving empty space to scroll sideways into. html's overflow goes to the
            viewport; body uses clip (not hidden) so it does not become its own scroller
            and window scrolling, which the reading position relies on, keeps working. */
-        html{overflow-x:hidden;width:100%;overscroll-behavior:none;}
+        /* No width/padding on html: padding there made the page 12px wider than the
+           phone (412 -> 424), and mobile WebView widens its layout to fit, leaving a
+           sliver to pan sideways into. Padding lives on body only (border-box). */
+        html{overflow-x:hidden;overscroll-behavior:none;}
         body{overflow-x:clip;box-sizing:border-box;width:100%;max-width:100%;}
         div,section,p,ul,ol,dl,figure,pre,video,iframe,svg,.gallery,.mwe-math-element{
           max-width:100% !important;box-sizing:border-box;}
