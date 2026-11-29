@@ -109,6 +109,7 @@ fun ArticleScreen(
             ArticleViewModel(
                 lang, title, fromId, via,
                 it.wikiRepository, it.readingRepository, it.settingsRepository, it.eventLog,
+                it.articleTextStore,
             )
         },
     )
@@ -223,7 +224,19 @@ fun ArticleScreen(
                         TextButton(onClick = onBack) { Text("Go back") }
                     }
                 }
-                content != null -> ArticleWebView(
+                content != null -> Column(Modifier.fillMaxSize()) {
+                    content.savedCopyAt?.let { at ->
+                        Surface(color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.fillMaxWidth()) {
+                            Text(
+                                "Offline - saved copy from " + java.text.DateFormat
+                                    .getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT)
+                                    .format(java.util.Date(at)),
+                                style = MaterialTheme.typography.labelLarge,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                            )
+                        }
+                    }
+                    ArticleWebView(
                     html = content.html,
                     baseUrl = content.baseUrl,
                     dark = isDark(),
@@ -240,6 +253,7 @@ fun ArticleScreen(
                     onViewport = vm::onViewport,
                     modifier = Modifier.fillMaxSize(),
                 )
+                }
             }
 
             if (state.content != null) {

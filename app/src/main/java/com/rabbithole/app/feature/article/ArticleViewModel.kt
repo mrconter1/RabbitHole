@@ -2,6 +2,7 @@ package com.rabbithole.app.feature.article
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.rabbithole.app.data.ArticleTextStore
 import com.rabbithole.app.data.EventLog
 import com.rabbithole.app.data.ReadingRepository
 import com.rabbithole.app.data.local.EventType
@@ -44,6 +45,7 @@ class ArticleViewModel(
     private val readingRepo: ReadingRepository,
     private val settingsRepo: SettingsRepository,
     private val eventLog: EventLog,
+    private val textStore: ArticleTextStore,
 ) : ViewModel() {
 
     /** Ties this screen's open, pauses, scrolls and close together in the event log. */
@@ -85,12 +87,21 @@ class ArticleViewModel(
 
     private suspend fun load() {
         _state.value = _state.value.copy(loading = true, error = null)
-        val content = wikiRepo.articleContent(lang, title)
+        // Live from Wikipedia when reachable, and then saved as the newest text copy.
+        // Otherwise the saved copy from an earlier visit, marked with when it was saved.
+        val live = wikiRepo.articleContent(lang, title)
+        val content = if (live != null) {
+            textStore.save(articleId, live)
+            live
+        } else {
+            textStore.load(articleId)?.let { it.content.copy(savedCopyAt = it.savedAt) }
+        }
         if (content == null) {
             _state.value = _state.value.copy(loading = false, error = "Could not load this article.")
             log(EventType.ARTICLE_LOAD_FAILED)
             return
         }
+        if (live == null) log(EventType.ARTICLE_LOAD_FAILED, text = "served saved copy")
         val estimate = readingRepo.estimatedReadMs(content.wordCount, settings.avgWpm)
         // Read saved reading state BEFORE publishing content: the WebView starts
         // rendering as soon as content lands in the state, and its position restore

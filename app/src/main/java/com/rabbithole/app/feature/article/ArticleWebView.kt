@@ -5,6 +5,8 @@ import android.graphics.Color
 import android.net.Uri
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import com.rabbithole.app.RabbitholeApp
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.runtime.Composable
@@ -79,6 +81,7 @@ fun ArticleWebView(
     AndroidView(
         modifier = modifier,
         factory = { context ->
+            val imageCache = (context.applicationContext as RabbitholeApp).container.imageCache
             WebView(context).apply {
                 setBackgroundColor(Color.TRANSPARENT)
                 settings.javaScriptEnabled = true
@@ -127,6 +130,19 @@ fun ArticleWebView(
                 }, "RabbitBridge")
 
                 webViewClient = object : WebViewClient() {
+                    // Article images go through our 30-day disk cache so they still show
+                    // offline for a while. Runs on a WebView worker thread, so blocking is fine.
+                    override fun shouldInterceptRequest(
+                        view: WebView,
+                        request: WebResourceRequest,
+                    ): WebResourceResponse? {
+                        val url = request.url
+                        if (request.method != "GET" || url.scheme != "https") return null
+                        if (url.host != "upload.wikimedia.org") return null
+                        val hit = imageCache.get(url.toString()) ?: return null
+                        return WebResourceResponse(hit.mime, null, hit.bytes.inputStream())
+                    }
+
                     override fun shouldOverrideUrlLoading(
                         view: WebView,
                         request: WebResourceRequest,

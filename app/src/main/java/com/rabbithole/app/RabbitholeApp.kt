@@ -22,6 +22,7 @@ class RabbitholeApp : Application(), ImageLoaderFactory {
         ProcessLifecycleOwner.get().lifecycleScope.launch {
             runCatching { container.readingRepository.decodeStoredTitles { it.stripHtml() } }
         }
+        ProcessLifecycleOwner.get().lifecycleScope.launch { runCatching { container.imageCache.prune() } }
         // Whole-app foreground/background, independent of which screen is showing.
         ProcessLifecycleOwner.get().lifecycle.addObserver(LifecycleEventObserver { _, event ->
             when (event) {

@@ -68,5 +68,6 @@ object Via {
     const val GRAPH = "graph"
     const val DETAIL = "detail"
     const val FORWARD = "forward"
+    const val HISTORY = "history"
     const val UNKNOWN = "unknown"
 }

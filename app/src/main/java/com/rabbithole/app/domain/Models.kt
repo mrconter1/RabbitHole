@@ -24,4 +24,6 @@ data class ArticleContent(
     val html: String,
     val baseUrl: String,
     val wordCount: Int,
+    /** Set when this is the saved offline copy (Wikipedia unreachable): when it was saved. */
+    val savedCopyAt: Long? = null,
 )

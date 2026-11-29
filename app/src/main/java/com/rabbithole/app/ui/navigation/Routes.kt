@@ -13,6 +13,7 @@ object Routes {
     const val ARTICLE_DETAIL = "detail/{articleId}"
     const val HOLE = "hole/{key}"
     const val TOP_READ = "top-read"
+    const val HISTORY = "history"
     const val CATEGORY = "category/{variant}/{key}?sub={sub}"
 
     fun article(lang: String, title: String, fromId: String? = null, via: String): String {

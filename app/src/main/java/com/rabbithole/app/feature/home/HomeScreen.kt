@@ -1,5 +1,7 @@
 package com.rabbithole.app.feature.home
 
+import androidx.compose.material3.IconButton
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -65,6 +67,7 @@ import androidx.compose.ui.unit.sp
 fun HomeScreen(
     onOpenArticle: (lang: String, title: String, via: String) -> Unit,
     onPickLanguage: () -> Unit,
+    onOpenHistory: () -> Unit,
 ) {
     val container = rememberContainer()
     val vm: HomeViewModel = viewModel(
@@ -90,6 +93,9 @@ fun HomeScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text("Rabbithole", style = MaterialTheme.typography.headlineLarge, modifier = Modifier.weight(1f))
+                IconButton(onClick = onOpenHistory) {
+                    Icon(Icons.Rounded.History, contentDescription = "History")
+                }
                 Surface(
                     onClick = onPickLanguage,
                     shape = MaterialTheme.shapes.extraLarge,
@@ -135,7 +141,14 @@ fun HomeScreen(
         }
 
         if (recent.isNotEmpty()) {
-            item { SectionHeader("Continue reading") }
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) { SectionHeader("Continue reading") }
+                    TextButton(onClick = onOpenHistory, modifier = Modifier.padding(top = 12.dp, end = 8.dp)) {
+                        Text("All history")
+                    }
+                }
+            }
             item {
                 LazyRow(
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp),

@@ -1,7 +1,9 @@
 package com.rabbithole.app.di
 
 import android.content.Context
+import com.rabbithole.app.data.ArticleTextStore
 import com.rabbithole.app.data.EventLog
+import com.rabbithole.app.data.ImageCache
 import com.rabbithole.app.data.LegacyEdgeClassifier
 import com.rabbithole.app.data.ReadingRepository
 import com.rabbithole.app.data.TopicFetcher
@@ -67,4 +69,10 @@ class AppContainer(context: Context) {
     val legacyEdgeClassifier: LegacyEdgeClassifier = LegacyEdgeClassifier(eventLog, wikiRepository)
 
     val topicFetcher: TopicFetcher = TopicFetcher(eventLog, readingRepository, wikiRepository)
+
+    /** Every opened article's text, kept forever (newest version only). */
+    val articleTextStore: ArticleTextStore = ArticleTextStore(context)
+
+    /** Article images, kept for 30 days. */
+    val imageCache: ImageCache = ImageCache(context, okHttp)
 }

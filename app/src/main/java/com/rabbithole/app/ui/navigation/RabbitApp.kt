@@ -40,6 +40,7 @@ import com.rabbithole.app.feature.stats.CategoryVariant
 import com.rabbithole.app.feature.stats.CategoryScreen
 import com.rabbithole.app.feature.stats.StatsScreen
 import com.rabbithole.app.feature.stats.TopReadScreen
+import com.rabbithole.app.feature.history.HistoryScreen
 
 @Composable
 fun RabbitApp() {
@@ -107,6 +108,7 @@ fun RabbitApp() {
                         onPickLanguage = {
                             navController.navigate(Routes.SETTINGS) { launchSingleTop = true }
                         },
+                        onOpenHistory = { navController.navigate(Routes.HISTORY) },
                     )
                 }
             }
@@ -141,6 +143,15 @@ fun RabbitApp() {
                         onOpenTopRead = { navController.navigate(Routes.TOP_READ) },
                     )
                 }
+            }
+            composable(Routes.HISTORY) {
+                HistoryScreen(
+                    onBack = { navController.popBackStack() },
+                    onOpenArticle = { lang, title ->
+                        history.onForwardNavigation()
+                        navController.navigate(Routes.article(lang, title, null, Via.HISTORY))
+                    },
+                )
             }
             composable(Routes.TOP_READ) {
                 TopReadScreen(
