@@ -87,6 +87,8 @@ fun ArticleWebView(
                 settings.javaScriptEnabled = true
                 settings.domStorageEnabled = true
                 settings.loadWithOverviewMode = true
+                settings.useWideViewPort = true // honour the viewport meta (device width)
+                isHorizontalScrollBarEnabled = false
                 settings.textZoom = textScalePercent
                 settings.loadsImagesAutomatically = true
                 settings.blockNetworkImage = false
@@ -357,6 +359,17 @@ private fun buildStyledHtml(raw: String, dark: Boolean, @Suppress("UNUSED_PARAME
         html,body{background:$bg;color:$fg;margin:0;padding:12px 6px 96px 6px;
           font-family:-apple-system,Roboto,'Segoe UI',sans-serif;line-height:1.6;font-size:17px;
           -webkit-text-size-adjust:none;word-wrap:break-word;overflow-wrap:break-word;}
+        /* The page must never be wider than the phone: anything too wide (galleries,
+           timelines, fixed-width divs, long formulas) used to widen the whole document,
+           leaving empty space to scroll sideways into. html's overflow goes to the
+           viewport; body uses clip (not hidden) so it does not become its own scroller
+           and window scrolling, which the reading position relies on, keeps working. */
+        html{overflow-x:hidden;width:100%;}
+        body{overflow-x:clip;box-sizing:border-box;width:100%;max-width:100%;}
+        div,section,p,ul,ol,dl,figure,pre,video,iframe,svg,.gallery,.mwe-math-element{
+          max-width:100% !important;box-sizing:border-box;}
+        pre{white-space:pre-wrap;}
+        .mwe-math-element,.gallery,.timeline-wrapper{overflow-x:auto;}
         /* The article HTML pulls in Wikipedia's own real stylesheet (mediawiki skin CSS,
            loaded over the network via a relative <link> that resolves against baseUrl).
            Its class-scoped rules (e.g. heading colors for the light skin) outrank our
@@ -433,9 +446,12 @@ private fun buildStyledHtml(raw: String, dark: Boolean, @Suppress("UNUSED_PARAME
         .replace(" //upload.wikimedia.org", " https://upload.wikimedia.org")
         .replace("\"//maps.wikimedia.org", "\"https://maps.wikimedia.org")
 
+    // The viewport meta goes in both cases: Wikipedia's page HTML has its own <head>
+    // without one, so the layout width was not pinned to the phone's width.
+    val viewport = "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
     return if (absolute.contains("</head>", ignoreCase = true)) {
-        absolute.replaceFirst(Regex("</head>", RegexOption.IGNORE_CASE), "$style</head>")
+        absolute.replaceFirst(Regex("</head>", RegexOption.IGNORE_CASE), "$viewport$style</head>")
     } else {
-        "<html><head><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">$style</head><body>$absolute</body></html>"
+        "<html><head>$viewport$style</head><body>$absolute</body></html>"
     }
 }
