@@ -254,7 +254,7 @@ ${profileStep.trimIndent()}
     }
 
     companion object {
-        const val MODEL = "anthropic/claude-sonnet-5.5"
+        const val MODEL = "anthropic/claude-fable-5.2"
         const val PAGE = 20
     }
 }
