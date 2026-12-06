@@ -32,21 +32,28 @@ data class Recommendation(
     val description: String?,
     val thumbnailUrl: String?,
     val reason: String,
+    /** True when it comes from the reader profile in a subject they have not read yet. */
+    val discovery: Boolean = false,
 )
 
 data class RecommendationSet(
     val createdAt: Long,
     /** How many articles had been read when this set was made; drives auto-refresh. */
     val basedOnCount: Int,
+    /** The model's picture of the reader: what grips them, beyond the subjects. */
+    val profile: String,
     val items: List<Recommendation>,
 )
 
 /**
- * Suggests what to read next by sending the whole read list to an LLM (OpenRouter):
- * every article ranked by engaged minutes, with first/last read dates, how much of it
- * was read, and its category, plus what was read lately. The model answers with titles
- * and a one-line reason; each title is checked against Wikipedia (so nothing invented
- * survives) and anything already read is dropped. The last set is kept on disk.
+ * Suggests what to read next in two steps of one LLM call (OpenRouter):
+ * 1. From the whole read list (ranked by engaged minutes, with read share, dates and
+ *    category) it writes a profile of the reader: the kinds of stories, questions and
+ *    moods that hold them, which cut across subjects.
+ * 2. From that profile it suggests articles, mostly in subjects the reader has never
+ *    touched ("discovery"), the rest deepening current interests.
+ * Every title is checked against Wikipedia and anything read or already shown is
+ * dropped. [loadMore] pages further with the same profile and no repeats.
  */
 class Recommender(
     context: Context,
@@ -57,7 +64,7 @@ class Recommender(
 ) {
     private val file = File(context.filesDir, "recommendations.json")
     private val mutex = Mutex()
-    private val client = okHttp.newBuilder().readTimeout(120, TimeUnit.SECONDS).build()
+    private val client = okHttp.newBuilder().readTimeout(180, TimeUnit.SECONDS).build()
 
     val hasKey: Boolean get() = BuildConfig.OPENROUTER_API_KEY.isNotBlank()
 
@@ -65,41 +72,67 @@ class Recommender(
 
     /** True when there is no set yet, it is a day old, or five more articles have been read. */
     fun isStale(set: RecommendationSet?, readCount: Int, now: Long = System.currentTimeMillis()): Boolean =
-        set == null || now - set.createdAt > 24 * 3_600_000L || readCount - set.basedOnCount >= 5
+        set == null || set.profile.isBlank() || now - set.createdAt > 24 * 3_600_000L ||
+            readCount - set.basedOnCount >= 5
 
-    /** Builds a fresh set. Throws with a readable message when it cannot. */
-    suspend fun refresh(count: Int = 12): RecommendationSet = mutex.withLock {
-        if (!hasKey) error("No OpenRouter key in this build.")
-        val articles = readingRepo.allArticles()
-        if (articles.isEmpty()) error("Read a few articles first.")
-        val topics = TopicResolver(eventLog.all())
-        val prompt = buildPrompt(articles, topics, count)
-        val raw = callModel(prompt)
-        val picks = parsePicks(raw)
-        val readKeys = articles.map { norm(it.title) }.toSet()
-        val lang = articles.groupingBy { it.lang }.eachCount().maxByOrNull { it.value }?.key ?: "en"
-        val verified = coroutineScope {
-            picks.filter { norm(it.first) !in readKeys }.distinctBy { norm(it.first) }
-                .map { (title, reason) ->
-                    async {
-                        wiki.summary(lang, title)?.let { s ->
-                            if (norm(s.title) in readKeys) null
-                            else Recommendation(s.lang, s.title, s.displayTitle, s.description, s.thumbnailUrl, reason)
-                        }
-                    }
-                }.awaitAll().filterNotNull().distinctBy { norm(it.title) }
-        }
-        if (verified.isEmpty()) error("No usable suggestions came back. Try again.")
-        val set = RecommendationSet(System.currentTimeMillis(), articles.size, verified.take(count))
-        withContext(Dispatchers.IO) { file.writeText(encode(set).toString()) }
-        set
+    /** A fresh profile and first page. Throws with a readable message when it cannot. */
+    suspend fun refresh(count: Int = PAGE): RecommendationSet = mutex.withLock {
+        val articles = requireHistory()
+        val reply = ask(buildPrompt(articles, profile = null, exclude = emptyList(), count = count))
+        val profile = reply.optString("profile").trim()
+        val items = verify(parsePicks(reply), articles, alreadyShown = emptyList())
+        if (items.isEmpty()) error("No usable suggestions came back. Try again.")
+        save(RecommendationSet(System.currentTimeMillis(), articles.size, profile, items))
     }
 
-    private fun buildPrompt(articles: List<ArticleEntity>, topics: TopicResolver, count: Int): String {
+    /** The next page for the current profile, appended to the saved set. */
+    suspend fun loadMore(count: Int = PAGE): RecommendationSet = mutex.withLock {
+        val current = cached() ?: error("Nothing to continue from yet.")
+        val articles = requireHistory()
+        val shown = current.items.map { it.displayTitle }
+        val reply = ask(buildPrompt(articles, current.profile.ifBlank { null }, shown, count))
+        val more = verify(parsePicks(reply), articles, alreadyShown = current.items.map { it.title })
+        if (more.isEmpty()) error("No new suggestions this time. Try again.")
+        save(current.copy(items = current.items + more))
+    }
+
+    private suspend fun requireHistory(): List<ArticleEntity> {
+        if (!hasKey) error("No OpenRouter key in this build.")
+        return readingRepo.allArticles().ifEmpty { error("Read a few articles first.") }
+    }
+
+    private suspend fun save(set: RecommendationSet): RecommendationSet {
+        withContext(Dispatchers.IO) { file.writeText(encode(set).toString()) }
+        return set
+    }
+
+    private suspend fun verify(
+        picks: List<Pick>,
+        articles: List<ArticleEntity>,
+        alreadyShown: List<String>,
+    ): List<Recommendation> = coroutineScope {
+        val skip = (articles.map { it.title } + alreadyShown).map(::norm).toSet()
+        val lang = articles.groupingBy { it.lang }.eachCount().maxByOrNull { it.value }?.key ?: "en"
+        picks.filter { norm(it.title) !in skip }.distinctBy { norm(it.title) }
+            .map { p ->
+                async {
+                    wiki.summary(lang, p.title)?.takeIf { norm(it.title) !in skip }?.let { s ->
+                        Recommendation(s.lang, s.title, s.displayTitle, s.description, s.thumbnailUrl, p.reason, p.discovery)
+                    }
+                }
+            }.awaitAll().filterNotNull().distinctBy { norm(it.title) }
+    }
+
+    private suspend fun buildPrompt(
+        articles: List<ArticleEntity>,
+        profile: String?,
+        exclude: List<String>,
+        count: Int,
+    ): String {
+        val topics = TopicResolver(eventLog.all())
         val day = DateTimeFormatter.ofPattern("yyyy-MM-dd").withZone(ZoneId.systemDefault())
         fun d(ms: Long) = day.format(Instant.ofEpochMilli(ms))
-        val ranked = articles.sortedByDescending { it.totalEngagedMs }
-        val rows = ranked.mapIndexed { i, a ->
+        val rows = articles.sortedByDescending { it.totalEngagedMs }.mapIndexed { i, a ->
             val min = a.totalEngagedMs / 60_000.0
             val pct = if (a.estimatedReadMs > 0) (100 * a.totalEngagedMs / a.estimatedReadMs).coerceAtMost(999) else 0
             val field = topics.fieldOf(a).takeIf { it != TopicResolver.NOT_LABELLED }
@@ -108,6 +141,20 @@ class Recommender(
                 " | first ${d(a.firstReadAt)} | last ${d(a.lastReadAt)} | $cat"
         }
         val recent = articles.sortedByDescending { it.lastReadAt }.take(15).joinToString(", ") { it.displayTitle }
+        val discovery = (count * 2 + 2) / 3
+        val profileStep = if (profile == null) """
+            STEP 1 - PROFILE. Before suggesting anything, work out who this reader is, beyond the subjects.
+            Look across all the articles for what they have in common underneath: the kinds of stories, questions,
+            moods and angles that hold this person (for example: unexplained mysteries, how ordinary people act in
+            extreme situations, frauds and their unravelling, how systems collapse, the human cost of history).
+            Write it as a short profile of 3-5 sentences, addressed to the reader as "you".
+        """ else """
+            STEP 1 - PROFILE. You already described this reader as:
+            "$profile"
+            Keep using that profile; put it back unchanged in the "profile" field.
+        """
+        val excludeBlock = if (exclude.isEmpty()) "" else
+            "\nAlready suggested earlier, do NOT repeat any of these: ${exclude.joinToString(", ")}\n"
         return """
             You recommend Wikipedia articles to one reader, based on everything they have read in a Wikipedia reader app.
 
@@ -118,21 +165,27 @@ class Recommender(
             ${rows.joinToString("\n")}
 
             Most recently read: $recent
+            $excludeBlock
+${profileStep.trimIndent()}
 
-            Suggest $count English Wikipedia articles this reader has NOT read and would most likely enjoy reading next.
-            - Weigh deep, recent interests most, but include 2-3 that bridge two of their interests or open a neighbouring area they have not touched.
-            - Prefer substantial articles over stubs, lists and disambiguation pages.
+            STEP 2 - SUGGESTIONS. Suggest $count English Wikipedia articles the reader has NOT read.
+            - $discovery of them must be DISCOVERY picks: from subjects, eras and places that do not appear in the history
+              at all, chosen because they fit the profile (the same kind of story or question in a new domain).
+              Spread them widely; no two discovery picks from the same subject.
+            - The rest deepen their strongest and most recent interests.
+            - Prefer substantial, well-known articles over stubs, lists and disambiguation pages.
             - Use the exact English Wikipedia article title.
-            - Reason: one short sentence that names what in their history it builds on.
+            - Reason: one short sentence. For a discovery pick, name the trait from the profile it fits, not a subject they read.
 
-            Answer with JSON only, no prose: {"recommendations":[{"title":"...","reason":"..."}]}
+            Answer with JSON only, no prose:
+            {"profile":"...","recommendations":[{"title":"...","reason":"...","discovery":true}]}
         """.trimIndent()
     }
 
-    private suspend fun callModel(prompt: String): String = withContext(Dispatchers.IO) {
+    private suspend fun ask(prompt: String): JSONObject = withContext(Dispatchers.IO) {
         val body = JSONObject()
             .put("model", MODEL)
-            .put("max_tokens", 2000)
+            .put("max_tokens", 4000)
             .put("response_format", JSONObject().put("type", "json_object"))
             .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", prompt)))
         val req = Request.Builder()
@@ -141,24 +194,27 @@ class Recommender(
             .header("X-Title", "Rabbithole")
             .post(body.toString().toRequestBody("application/json".toMediaType()))
             .build()
-        client.newCall(req).execute().use { resp ->
+        val content = client.newCall(req).execute().use { resp ->
             val text = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) error("Recommendation service error ${resp.code}.")
             JSONObject(text).getJSONArray("choices").getJSONObject(0)
                 .getJSONObject("message").getString("content")
         }
+        // Tolerate code fences or stray prose around the JSON.
+        val start = content.indexOf('{')
+        val end = content.lastIndexOf('}')
+        if (start < 0 || end <= start) error("Could not read the suggestions.")
+        JSONObject(content.substring(start, end + 1))
     }
 
-    /** (title, reason) pairs from the model's answer; tolerates code fences around the JSON. */
-    private fun parsePicks(raw: String): List<Pair<String, String>> {
-        val start = raw.indexOf('{')
-        val end = raw.lastIndexOf('}')
-        if (start < 0 || end <= start) error("Could not read the suggestions.")
-        val arr = JSONObject(raw.substring(start, end + 1)).optJSONArray("recommendations") ?: JSONArray()
+    private data class Pick(val title: String, val reason: String, val discovery: Boolean)
+
+    private fun parsePicks(reply: JSONObject): List<Pick> {
+        val arr = reply.optJSONArray("recommendations") ?: JSONArray()
         return (0 until arr.length()).mapNotNull { i ->
             val o = arr.optJSONObject(i) ?: return@mapNotNull null
             val t = o.optString("title").trim()
-            if (t.isEmpty()) null else t to o.optString("reason").trim()
+            if (t.isEmpty()) null else Pick(t, o.optString("reason").trim(), o.optBoolean("discovery"))
         }
     }
 
@@ -167,23 +223,25 @@ class Recommender(
     private fun encode(s: RecommendationSet) = JSONObject()
         .put("createdAt", s.createdAt)
         .put("basedOnCount", s.basedOnCount)
+        .put("profile", s.profile)
         .put("items", JSONArray().apply {
             s.items.forEach {
                 put(JSONObject().put("lang", it.lang).put("title", it.title).put("displayTitle", it.displayTitle)
-                    .put("description", it.description).put("thumbnailUrl", it.thumbnailUrl).put("reason", it.reason))
+                    .put("description", it.description).put("thumbnailUrl", it.thumbnailUrl)
+                    .put("reason", it.reason).put("discovery", it.discovery))
             }
         })
 
     private fun decode(o: JSONObject): RecommendationSet {
         val arr = o.getJSONArray("items")
         return RecommendationSet(
-            o.getLong("createdAt"), o.getInt("basedOnCount"),
+            o.getLong("createdAt"), o.getInt("basedOnCount"), o.optString("profile"),
             (0 until arr.length()).map { i ->
                 val r = arr.getJSONObject(i)
                 Recommendation(
                     r.getString("lang"), r.getString("title"), r.getString("displayTitle"),
                     r.optString("description").ifBlank { null }, r.optString("thumbnailUrl").ifBlank { null },
-                    r.optString("reason"),
+                    r.optString("reason"), r.optBoolean("discovery"),
                 )
             },
         )
@@ -191,5 +249,6 @@ class Recommender(
 
     companion object {
         const val MODEL = "anthropic/claude-sonnet-5.5"
+        const val PAGE = 20
     }
 }

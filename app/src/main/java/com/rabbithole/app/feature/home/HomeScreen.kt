@@ -180,6 +180,17 @@ fun HomeScreen(
                     }
                 }
             }
+            if (picks.profile.isNotBlank()) {
+                item {
+                    Text(
+                        picks.profile,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+                    )
+                }
+            }
             picks.error?.let { err ->
                 item {
                     Text(
@@ -208,6 +219,17 @@ fun HomeScreen(
                     )
                 }
                 PickRow(pick) { onOpenArticle(pick.lang, pick.title, Via.RECOMMENDED) }
+            }
+            if (picks.items.isNotEmpty()) {
+                item {
+                    Box(Modifier.fillMaxWidth().padding(top = 4.dp), Alignment.Center) {
+                        if (picks.loadingMore) {
+                            CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.padding(8.dp).size(24.dp))
+                        } else {
+                            TextButton(onClick = { vm.loadMorePicks() }) { Text("Show more suggestions") }
+                        }
+                    }
+                }
             }
         }
 
@@ -363,6 +385,14 @@ private fun PickRow(pick: Recommendation, onClick: () -> Unit) {
             monogramSize = 30.sp,
         )
         Column(Modifier.padding(start = 14.dp)) {
+            if (pick.discovery) {
+                Text(
+                    "NEW AREA",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
             Text(
                 pick.displayTitle,
                 style = MaterialTheme.typography.titleMedium,

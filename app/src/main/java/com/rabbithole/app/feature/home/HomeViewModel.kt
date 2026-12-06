@@ -27,6 +27,8 @@ data class FeaturedUi(
 data class RecommendUi(
     val available: Boolean = false,
     val loading: Boolean = false,
+    val loadingMore: Boolean = false,
+    val profile: String = "",
     val items: List<Recommendation> = emptyList(),
     val error: String? = null,
 )
@@ -50,7 +52,9 @@ class HomeViewModel(
     val featured: StateFlow<FeaturedUi> = _featured.asStateFlow()
 
     private val _picks = MutableStateFlow(
-        RecommendUi(available = recommender.hasKey, items = recommender.cached()?.items.orEmpty())
+        recommender.cached().let {
+            RecommendUi(available = recommender.hasKey, profile = it?.profile.orEmpty(), items = it?.items.orEmpty())
+        }
     )
     val picks: StateFlow<RecommendUi> = _picks.asStateFlow()
 
@@ -66,12 +70,24 @@ class HomeViewModel(
 
     /** Asks for a fresh set of suggestions; the current ones stay visible until it lands. */
     fun refreshPicks() {
-        if (_picks.value.loading) return
+        if (_picks.value.loading || _picks.value.loadingMore) return
         _picks.value = _picks.value.copy(loading = true, error = null)
         viewModelScope.launch {
             _picks.value = runCatching { recommender.refresh() }.fold(
-                onSuccess = { _picks.value.copy(loading = false, items = it.items) },
+                onSuccess = { _picks.value.copy(loading = false, profile = it.profile, items = it.items) },
                 onFailure = { _picks.value.copy(loading = false, error = it.message ?: "Couldn't get suggestions.") },
+            )
+        }
+    }
+
+    /** Appends another page of suggestions for the same profile, no repeats. */
+    fun loadMorePicks() {
+        if (_picks.value.loading || _picks.value.loadingMore) return
+        _picks.value = _picks.value.copy(loadingMore = true, error = null)
+        viewModelScope.launch {
+            _picks.value = runCatching { recommender.loadMore() }.fold(
+                onSuccess = { _picks.value.copy(loadingMore = false, profile = it.profile, items = it.items) },
+                onFailure = { _picks.value.copy(loadingMore = false, error = it.message ?: "Couldn't get more suggestions.") },
             )
         }
     }
