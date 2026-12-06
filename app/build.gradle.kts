@@ -9,6 +9,12 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
+// The OpenRouter key for recommendations lives in local.properties (git-ignored).
+val localProperties = Properties().apply {
+    val f = rootProject.file("local.properties")
+    if (f.exists()) load(FileInputStream(f))
+}
+
 // Release signing credentials live outside version control (see .gitignore).
 val keystorePropertiesFile = rootProject.file("keystore.properties")
 val keystoreProperties = Properties().apply {
@@ -28,6 +34,7 @@ android {
         versionCode = 1
         versionName = "0.1.0"
         vectorDrawables { useSupportLibrary = true }
+        buildConfigField("String", "OPENROUTER_API_KEY", "\"${localProperties.getProperty("openrouter.apiKey", "")}\"")
     }
 
     signingConfigs {

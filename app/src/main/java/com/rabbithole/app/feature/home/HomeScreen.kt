@@ -2,6 +2,8 @@ package com.rabbithole.app.feature.home
 
 import androidx.compose.material3.IconButton
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Refresh
+import com.rabbithole.app.data.Recommendation
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -72,9 +74,10 @@ fun HomeScreen(
     val container = rememberContainer()
     val vm: HomeViewModel = viewModel(
         factory = containerFactory(container) {
-            HomeViewModel(it.wikiRepository, it.readingRepository, it.settingsRepository)
+            HomeViewModel(it.wikiRepository, it.readingRepository, it.settingsRepository, it.recommender)
         },
     )
+    val picks by vm.picks.collectAsStateWithLifecycle()
     val lang by vm.homeLang.collectAsStateWithLifecycle()
     val featured by vm.featured.collectAsStateWithLifecycle()
     val recent by vm.recent.collectAsStateWithLifecycle()
@@ -158,6 +161,53 @@ fun HomeScreen(
                         RecentCard(article) { onOpenArticle(article.lang, article.title, Via.RECENT) }
                     }
                 }
+            }
+        }
+
+        if (picks.available && recent.isNotEmpty()) {
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) { SectionHeader("Picked for you") }
+                    if (picks.loading) {
+                        CircularProgressIndicator(
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.padding(top = 12.dp, end = 20.dp).size(20.dp),
+                        )
+                    } else {
+                        IconButton(onClick = { vm.refreshPicks() }, modifier = Modifier.padding(top = 12.dp, end = 4.dp)) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = "New suggestions")
+                        }
+                    }
+                }
+            }
+            picks.error?.let { err ->
+                item {
+                    Text(
+                        err,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    )
+                }
+            }
+            if (picks.items.isEmpty() && picks.loading) {
+                item {
+                    Text(
+                        "Reading your history...",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    )
+                }
+            }
+            itemsIndexed(picks.items) { index, pick ->
+                if (index > 0) {
+                    HorizontalDivider(
+                        Modifier.padding(start = 116.dp, end = 16.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant,
+                    )
+                }
+                PickRow(pick) { onOpenArticle(pick.lang, pick.title, Via.RECOMMENDED) }
             }
         }
 
@@ -289,6 +339,42 @@ private fun RecentCard(article: ArticleEntity, onClick: () -> Unit) {
                 style = MaterialTheme.typography.labelLarge,
                 maxLines = 2, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.align(Alignment.BottomStart).padding(10.dp),
+            )
+        }
+    }
+}
+
+/** A suggestion: like a featured row, with the reason it was picked underneath. */
+@Composable
+private fun PickRow(pick: Recommendation, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        ArticleThumb(
+            title = pick.displayTitle,
+            url = pick.thumbnailUrl,
+            modifier = Modifier
+                .size(84.dp)
+                .clip(RoundedCornerShape(16.dp)),
+            monogramSize = 30.sp,
+        )
+        Column(Modifier.padding(start = 14.dp)) {
+            Text(
+                pick.displayTitle,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 2, overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                pick.reason.ifBlank { pick.description.orEmpty() },
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 3, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 2.dp),
             )
         }
     }

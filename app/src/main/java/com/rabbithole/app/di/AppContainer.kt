@@ -6,6 +6,7 @@ import com.rabbithole.app.data.EventLog
 import com.rabbithole.app.data.ImageCache
 import com.rabbithole.app.data.LegacyEdgeClassifier
 import com.rabbithole.app.data.ReadingRepository
+import com.rabbithole.app.data.Recommender
 import com.rabbithole.app.data.TopicFetcher
 import com.rabbithole.app.data.local.RabbitDatabase
 import com.rabbithole.app.data.remote.WikipediaRepository
@@ -72,6 +73,9 @@ class AppContainer(context: Context) {
 
     /** Every opened article's text, kept forever (newest version only). */
     val articleTextStore: ArticleTextStore = ArticleTextStore(context)
+
+    /** LLM reading suggestions from the whole read history. */
+    val recommender: Recommender = Recommender(context, okHttp, readingRepository, eventLog, wikiRepository)
 
     /** Article images, kept for 30 days. */
     val imageCache: ImageCache = ImageCache(context, okHttp)

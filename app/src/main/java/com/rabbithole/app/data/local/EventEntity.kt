@@ -69,5 +69,6 @@ object Via {
     const val DETAIL = "detail"
     const val FORWARD = "forward"
     const val HISTORY = "history"
+    const val RECOMMENDED = "recommended"
     const val UNKNOWN = "unknown"
 }

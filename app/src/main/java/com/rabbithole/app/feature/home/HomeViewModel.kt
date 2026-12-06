@@ -3,6 +3,8 @@ package com.rabbithole.app.feature.home
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.rabbithole.app.data.ReadingRepository
+import com.rabbithole.app.data.Recommendation
+import com.rabbithole.app.data.Recommender
 import com.rabbithole.app.data.local.ArticleEntity
 import com.rabbithole.app.data.remote.WikipediaRepository
 import com.rabbithole.app.data.settings.SettingsRepository
@@ -22,10 +24,18 @@ data class FeaturedUi(
     val error: String? = null,
 )
 
+data class RecommendUi(
+    val available: Boolean = false,
+    val loading: Boolean = false,
+    val items: List<Recommendation> = emptyList(),
+    val error: String? = null,
+)
+
 class HomeViewModel(
     private val wikiRepo: WikipediaRepository,
-    readingRepo: ReadingRepository,
+    private val readingRepo: ReadingRepository,
     settingsRepo: SettingsRepository,
+    private val recommender: Recommender,
 ) : ViewModel() {
 
     val homeLang: StateFlow<String> = settingsRepo.settings
@@ -39,9 +49,30 @@ class HomeViewModel(
     private val _featured = MutableStateFlow(FeaturedUi())
     val featured: StateFlow<FeaturedUi> = _featured.asStateFlow()
 
+    private val _picks = MutableStateFlow(
+        RecommendUi(available = recommender.hasKey, items = recommender.cached()?.items.orEmpty())
+    )
+    val picks: StateFlow<RecommendUi> = _picks.asStateFlow()
+
     init {
         viewModelScope.launch {
             homeLang.collect { lang -> loadFeatured(lang) }
+        }
+        viewModelScope.launch {
+            val count = readingRepo.allArticles().size
+            if (recommender.hasKey && count > 0 && recommender.isStale(recommender.cached(), count)) refreshPicks()
+        }
+    }
+
+    /** Asks for a fresh set of suggestions; the current ones stay visible until it lands. */
+    fun refreshPicks() {
+        if (_picks.value.loading) return
+        _picks.value = _picks.value.copy(loading = true, error = null)
+        viewModelScope.launch {
+            _picks.value = runCatching { recommender.refresh() }.fold(
+                onSuccess = { _picks.value.copy(loading = false, items = it.items) },
+                onFailure = { _picks.value.copy(loading = false, error = it.message ?: "Couldn't get suggestions.") },
+            )
         }
     }
 
