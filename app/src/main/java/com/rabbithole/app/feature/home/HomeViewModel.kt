@@ -29,6 +29,7 @@ data class RecommendUi(
     val loading: Boolean = false,
     val loadingMore: Boolean = false,
     val profile: String = "",
+    val summary: String = "",
     val items: List<Recommendation> = emptyList(),
     val error: String? = null,
 )
@@ -53,7 +54,7 @@ class HomeViewModel(
 
     private val _picks = MutableStateFlow(
         recommender.cached().let {
-            RecommendUi(available = recommender.hasKey, profile = it?.profile.orEmpty(), items = it?.items.orEmpty())
+            RecommendUi(available = recommender.hasKey, profile = it?.profile.orEmpty(), summary = it?.summary.orEmpty(), items = it?.items.orEmpty())
         }
     )
     val picks: StateFlow<RecommendUi> = _picks.asStateFlow()
@@ -74,7 +75,7 @@ class HomeViewModel(
         _picks.value = _picks.value.copy(loading = true, error = null)
         viewModelScope.launch {
             _picks.value = runCatching { recommender.refresh() }.fold(
-                onSuccess = { _picks.value.copy(loading = false, profile = it.profile, items = it.items) },
+                onSuccess = { _picks.value.copy(loading = false, profile = it.profile, summary = it.summary, items = it.items) },
                 onFailure = { _picks.value.copy(loading = false, error = it.message ?: "Couldn't get suggestions.") },
             )
         }

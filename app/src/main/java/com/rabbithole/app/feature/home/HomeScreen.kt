@@ -182,12 +182,18 @@ fun HomeScreen(
             }
             if (picks.profile.isNotBlank()) {
                 item {
+                    // One short line; tap for the full profile.
+                    var expanded by remember { mutableStateOf(false) }
                     Text(
-                        picks.profile,
+                        if (expanded || picks.summary.isBlank()) picks.profile else picks.summary,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.bodyMedium,
                         fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
-                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+                        maxLines = if (expanded) Int.MAX_VALUE else 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .clickable { expanded = !expanded }
+                            .padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
                     )
                 }
             }
