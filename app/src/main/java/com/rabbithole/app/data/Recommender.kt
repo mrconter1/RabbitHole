@@ -13,13 +13,15 @@ import com.rabbithole.app.data.recs.InterestModel
 import com.rabbithole.app.data.recs.Labels
 import com.rabbithole.app.data.recs.PickFeedback
 import com.rabbithole.app.data.recs.RankedPick
-import com.rabbithole.app.data.recs.Selection
+import com.rabbithole.app.data.recs.PageBuilder
+import com.rabbithole.app.data.recs.StreamedArrays
 import com.rabbithole.app.data.remote.WikipediaRepository
 import com.rabbithole.app.feature.graph.TopicResolver
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -106,7 +108,7 @@ class Recommender(
     private val lastPrompt = File(context.filesDir, "recommender-last-prompt.txt")
     private val lastReply = File(context.filesDir, "recommender-last-reply.json")
     private val mutex = Mutex()
-    private val client = okHttp.newBuilder().readTimeout(240, TimeUnit.SECONDS).build()
+    private val client = okHttp.newBuilder().readTimeout(90, TimeUnit.SECONDS).build()
 
     val hasKey: Boolean get() = BuildConfig.OPENROUTER_API_KEY.isNotBlank()
 
@@ -117,31 +119,83 @@ class Recommender(
         set == null || set.version < VERSION || set.profile.isBlank() || set.summary.isBlank() ||
             now - set.createdAt > 24 * 3_600_000L || readCount - set.basedOnCount >= 5
 
+    /**
+     * The set being made right now, growing as suggestions arrive; null when idle.
+     * The home screen shows it so the first article is there seconds into the answer.
+     */
+    val live = MutableStateFlow<RecommendationSet?>(null)
+
     /** A fresh look at the reader and a first page. Throws with a readable message when it cannot. */
     suspend fun refresh(count: Int = PAGE): RecommendationSet = mutex.withLock {
-        val ctx = context()
-        val reply = ask(buildPrompt(ctx, known = null, shown = emptyList(), count = count))
-        val threads = parseThreads(reply)
-        val items = choose(ctx, reply, threads, alreadyShown = emptyList(), count = count)
-        if (items.isEmpty()) error("No usable suggestions came back. Try again.")
-        save(
-            RecommendationSet(
-                ctx.now, ctx.articles.size, reply.optString("profile").trim(), reply.optString("summary").trim(),
-                items, threads, VERSION,
+        try {
+            val ctx = context()
+            val (reply, threads, items) = generate(ctx, known = null, shownItems = emptyList(), count = count) { soFar, th ->
+                live.value = RecommendationSet(ctx.now, ctx.articles.size, "", "", soFar, th, VERSION)
+            }
+            if (items.isEmpty()) error("No usable suggestions came back. Try again.")
+            save(
+                RecommendationSet(
+                    ctx.now, ctx.articles.size, reply.optString("profile").trim(), reply.optString("summary").trim(),
+                    items, threads, VERSION,
+                )
             )
-        )
+        } finally {
+            live.value = null
+        }
     }
 
     /** The next page for the current picture of the reader, appended to the saved set. */
     suspend fun loadMore(count: Int = PAGE): RecommendationSet = mutex.withLock {
-        val current = cached() ?: error("Nothing to continue from yet.")
-        val ctx = context()
-        val shown = current.items.map { it.displayTitle }
-        val reply = ask(buildPrompt(ctx, known = current.takeIf { it.profile.isNotBlank() }, shown = shown, count = count))
-        val threads = current.threads.ifEmpty { parseThreads(reply) }
-        val more = choose(ctx, reply, threads, alreadyShown = current.items.map { it.title }, count = count)
-        if (more.isEmpty()) error("No new suggestions this time. Try again.")
-        save(current.copy(items = current.items + more, threads = threads))
+        try {
+            val current = cached() ?: error("Nothing to continue from yet.")
+            val ctx = context()
+            val (_, threads, more) = generate(ctx, known = current.takeIf { it.profile.isNotBlank() }, shownItems = current.items, count = count) { soFar, _ ->
+                live.value = current.copy(items = current.items + soFar)
+            }
+            if (more.isEmpty()) error("No new suggestions this time. Try again.")
+            save(current.copy(items = current.items + more, threads = current.threads.ifEmpty { threads }))
+        } finally {
+            live.value = null
+        }
+    }
+
+    /**
+     * One streamed model call. Each suggestion is checked against Wikipedia and the
+     * reader's history the moment it arrives, takes its seat on the page if the thread
+     * caps allow, and is reported through [onProgress].
+     */
+    private suspend fun generate(
+        ctx: ReaderContext,
+        known: RecommendationSet?,
+        shownItems: List<Recommendation>,
+        count: Int,
+        onProgress: (List<Recommendation>, List<InterestThread>) -> Unit,
+    ): Triple<JSONObject, List<InterestThread>, List<Recommendation>> {
+        val skip = HashSet((ctx.articles.map { it.title } + shownItems.map { it.title }).map(::norm) + ctx.feedback.retired)
+        val builder = PageBuilder<Recommendation>(count, discoveryCount(ctx, count))
+        val threads = ArrayList<InterestThread>(known?.threads.orEmpty())
+        fun weights() = threads.associate { it.name.trim().lowercase() to it.weight.toDouble() }
+        builder.threadWeights = weights()
+        var fromModel = 0
+        val prompt = buildPrompt(ctx, known, shownItems.map { it.displayTitle }, count)
+        val reply = ask(prompt, thinking = known == null) { array, obj ->
+            if (array == "threads") {
+                if (known == null) parseThread(obj)?.let { threads += it; builder.threadWeights = weights() }
+                return@ask
+            }
+            val p = parsePick(obj) ?: return@ask
+            fromModel++
+            if (p.overlap >= 2 || p.reason.isBlank() || p.title.startsWith("List of") || !skip.add(norm(p.title))) return@ask
+            // The summary resolves redirects, so a read article under another name is caught here.
+            val s = wiki.summary(ctx.lang, p.title) ?: return@ask
+            if (norm(s.title) != norm(p.title) && !skip.add(norm(s.title))) return@ask
+            val rec = Recommendation(s.lang, s.title, s.displayTitle, s.description, s.thumbnailUrl, p.reason, p.discovery, p.thread)
+            if (builder.offer(rec, RankedPick(rec.title, rec.thread, rec.discovery))) onProgress(builder.page, threads.toList())
+        }
+        val finalThreads = if (known == null) parseThreads(reply).ifEmpty { threads } else threads
+        val page = builder.finish()
+        Log.i(TAG, "picks: $fromModel from the model, ${page.size} on the page")
+        return Triple(reply, finalThreads, page)
     }
 
     /** Everything known about the reader at this moment. */
@@ -213,35 +267,6 @@ class Recommender(
             .shuffled(Random(ctx.now))
     }
 
-    /** Model picks, checked against Wikipedia and the reader's history, then spread over threads. */
-    private suspend fun choose(
-        ctx: ReaderContext,
-        reply: JSONObject,
-        threads: List<InterestThread>,
-        alreadyShown: List<String>,
-        count: Int,
-    ): List<Recommendation> = coroutineScope {
-        val skip = (ctx.articles.map { it.title } + alreadyShown).map(::norm).toSet() + ctx.feedback.retired
-        val verified = parsePicks(reply)
-            .filter { it.overlap < 2 && norm(it.title) !in skip && it.reason.isNotBlank() && !it.title.startsWith("List of") }
-            .distinctBy { norm(it.title) }
-            .map { p ->
-                async {
-                    // The summary resolves redirects, so a read article under another name is caught here.
-                    wiki.summary(ctx.lang, p.title)?.takeIf { norm(it.title) !in skip }?.let { s ->
-                        Recommendation(s.lang, s.title, s.displayTitle, s.description, s.thumbnailUrl, p.reason, p.discovery, p.thread)
-                    }
-                }
-            }.awaitAll().filterNotNull().distinctBy { norm(it.title) }
-        Selection.page(
-            ranked = verified,
-            count = count,
-            discoveryCount = discoveryCount(ctx, count),
-            threadWeights = threads.associate { it.name.trim().lowercase() to it.weight.toDouble() },
-        ) { RankedPick(it.title, it.thread, it.discovery) }
-            .also { Log.i(TAG, "picks: ${parsePicks(reply).size} from the model, ${verified.size} usable, ${it.size} on the page") }
-    }
-
     private fun discoveryCount(ctx: ReaderContext, count: Int) = (count * ctx.feedback.discoveryShare).roundToInt()
 
     private suspend fun buildPrompt(
@@ -294,7 +319,7 @@ class Recommender(
         }.joinToString("\n")
 
         val discovery = discoveryCount(ctx, count)
-        val ask = count + count / 2
+        val ask = count + 6
         val step1 = if (known == null) """
             STEP 1 - STEP BACK. Before suggesting anything, look at the whole history at once, months first, articles second.
             Find the reader's separate interest THREADS: 4 to 7 lasting interests, each defined by what it is really
@@ -307,7 +332,7 @@ class Recommender(
             Then write "profile": 3-5 sentences addressed to the reader as "you", covering the threads in proportion,
             and "summary": the same in ONE line of at most 14 words, addressed as "you", naming more than one thread.
         """ else """
-            STEP 1 - THE READER. You already described this reader. Keep it: return "profile", "summary" and "threads" unchanged.
+            STEP 1 - THE READER. You already described this reader. Do not repeat it: return "threads": [], "profile": "" and "summary": "".
             Profile: "${known.profile}"
             Threads: ${known.threads.joinToString("; ") { "${it.name} (${it.weight}%, ${it.trend})" }}
         """
@@ -354,24 +379,35 @@ STEP 2 - SUGGESTIONS. Return $ask English Wikipedia articles the reader has NOT 
   Do not return picks with overlap 2.
 - Prefer substantial, well written articles over stubs, lists and disambiguation pages.
 - Use the exact English Wikipedia article title.
-- "thread": the exact name of the thread it serves. "reason": one short sentence to the reader; for a discovery pick name
-  what in it will hold them, not a subject they read.
+- "thread": the exact name of the thread it serves. "reason": one sentence of at most 18 words to the reader; for a
+  discovery pick name what in it will hold them, not a subject they read.
 
-Answer with JSON only, no prose:
+Answer with JSON only, no prose, no code fence, keys in exactly this order (threads first, recommendations last).
+Keep each thread "note" under 15 words:
 {"threads":[{"name":"...","weight":25,"trend":"rising","note":"one line on what it is about and the evidence"}],
  "profile":"...","summary":"...",
  "recommendations":[{"title":"...","reason":"...","thread":"...","discovery":false,"overlap":0}]}
         """.trim()
     }
 
-    private suspend fun ask(prompt: String): JSONObject = withContext(Dispatchers.IO) {
+    /**
+     * Sends the prompt and reads the answer as it is written. [onObject] gets every
+     * finished thread and suggestion at once. The model thinks only briefly, and only
+     * when it has to work out the reader from scratch: long thinking was most of the
+     * 85 seconds a run used to take, with nothing on screen until the very end.
+     */
+    private suspend fun ask(
+        prompt: String,
+        thinking: Boolean,
+        onObject: suspend (array: String, obj: JSONObject) -> Unit,
+    ): JSONObject = withContext(Dispatchers.IO) {
         val body = JSONObject()
             .put("model", MODEL)
-            // Room for the thinking and the answer both: with a small budget the thinking
-            // used nearly all of it and the list was cut off after eight suggestions.
             .put("max_tokens", MAX_TOKENS)
-            .put("reasoning", JSONObject().put("max_tokens", THINKING_TOKENS))
-            .put("response_format", JSONObject().put("type", "json_object"))
+            .put("stream", true)
+            // Measured: this model ignores a thinking budget (asked for 1,024 tokens, it used
+            // 7,401 and 74 s) and refuses "disabled" with a 400. Effort is what it obeys.
+            .put("reasoning", JSONObject().put("effort", if (thinking) "low" else "minimal"))
             .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", prompt)))
         val req = Request.Builder()
             .url("https://openrouter.ai/api/v1/chat/completions")
@@ -381,47 +417,68 @@ Answer with JSON only, no prose:
             .build()
         runCatching { lastPrompt.writeText(prompt) }
         val started = System.currentTimeMillis()
-        Log.i(TAG, "asking $MODEL, prompt ${prompt.length} chars")
-        val content = client.newCall(req).execute().use { resp ->
-            val text = resp.body?.string().orEmpty()
-            Log.i(TAG, "reply ${resp.code} after ${(System.currentTimeMillis() - started) / 1000}s, ${text.length} chars")
+        fun secs() = "%.1f".format(Locale.US, (System.currentTimeMillis() - started) / 1000.0)
+        Log.i(TAG, "asking $MODEL, prompt ${prompt.length} chars, thinking $thinking")
+        val stream = StreamedArrays(setOf("threads", "recommendations"))
+        var finish = ""
+        var firstText = true
+        var firstPick = true
+        client.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) {
-                Log.w(TAG, text.take(500))
+                Log.w(TAG, resp.body?.string().orEmpty().take(500))
                 error("Recommendation service error ${resp.code}.")
             }
-            runCatching { lastReply.writeText(text) }
-            val choice = JSONObject(text).getJSONArray("choices").getJSONObject(0)
-            Log.i(TAG, "finish ${choice.optString("finish_reason")}, usage ${JSONObject(text).optJSONObject("usage")}")
-            if (choice.optString("finish_reason") == "length") error("The answer was cut short. Try again.")
-            choice.getJSONObject("message").getString("content")
+            val source = resp.body?.source() ?: error("Recommendation service sent nothing.")
+            while (true) {
+                val line = source.readUtf8Line() ?: break
+                if (!line.startsWith("data:")) continue
+                val data = line.removePrefix("data:").trim()
+                if (data == "[DONE]") break
+                val chunk = runCatching { JSONObject(data) }.getOrNull() ?: continue
+                chunk.optJSONObject("error")?.let { error("Recommendation service error: ${it.optString("message")}") }
+                chunk.optJSONObject("usage")?.let { Log.i(TAG, "usage $it") }
+                val choice = chunk.optJSONArray("choices")?.optJSONObject(0) ?: continue
+                choice.optString("finish_reason").takeIf { it.isNotBlank() && it != "null" }?.let { finish = it }
+                val piece = choice.optJSONObject("delta")?.takeIf { !it.isNull("content") }?.optString("content").orEmpty()
+                if (piece.isEmpty()) continue
+                if (firstText) { firstText = false; Log.i(TAG, "first text after ${secs()}s") }
+                for ((array, json) in stream.feed(piece)) {
+                    val obj = runCatching { JSONObject(json) }.getOrNull() ?: continue
+                    if (array == "recommendations" && firstPick) { firstPick = false; Log.i(TAG, "first suggestion after ${secs()}s") }
+                    onObject(array, obj)
+                }
+            }
         }
-        // Tolerate code fences or stray prose around the JSON.
+        val content = stream.all
+        runCatching { lastReply.writeText(content) }
+        Log.i(TAG, "done after ${secs()}s, ${content.length} chars, finish $finish")
+        // Tolerate code fences or stray prose around the JSON. A cut-off answer still
+        // counts for the suggestions that arrived whole.
         val start = content.indexOf('{')
         val end = content.lastIndexOf('}')
-        if (start < 0 || end <= start) error("Could not read the suggestions.")
-        JSONObject(content.substring(start, end + 1))
+        runCatching { JSONObject(content.substring(start, end + 1)) }.getOrElse {
+            if (finish != "length") Log.w(TAG, "could not read the whole answer", it)
+            JSONObject()
+        }
     }
 
     private data class Pick(val title: String, val reason: String, val discovery: Boolean, val thread: String, val overlap: Int)
 
-    private fun parsePicks(reply: JSONObject): List<Pick> {
-        val arr = reply.optJSONArray("recommendations") ?: JSONArray()
-        return (0 until arr.length()).mapNotNull { i ->
-            val o = arr.optJSONObject(i) ?: return@mapNotNull null
-            val t = o.optString("title").trim()
-            if (t.isEmpty()) null else
-                Pick(t, o.optString("reason").trim(), o.optBoolean("discovery"), o.optString("thread").trim(), o.optInt("overlap", 0))
-        }
+    private fun parsePick(o: JSONObject): Pick? {
+        val t = o.optString("title").trim()
+        return if (t.isEmpty()) null else
+            Pick(t, o.optString("reason").trim(), o.optBoolean("discovery"), o.optString("thread").trim(), o.optInt("overlap", 0))
+    }
+
+    private fun parseThread(o: JSONObject): InterestThread? {
+        val name = o.optString("name").trim()
+        return if (name.isEmpty()) null else
+            InterestThread(name, o.optInt("weight", 0), o.optString("trend").trim(), o.optString("note").trim())
     }
 
     private fun parseThreads(reply: JSONObject): List<InterestThread> {
         val arr = reply.optJSONArray("threads") ?: JSONArray()
-        return (0 until arr.length()).mapNotNull { i ->
-            val o = arr.optJSONObject(i) ?: return@mapNotNull null
-            val name = o.optString("name").trim()
-            if (name.isEmpty()) null else
-                InterestThread(name, o.optInt("weight", 0), o.optString("trend").trim(), o.optString("note").trim())
-        }
+        return (0 until arr.length()).mapNotNull { i -> arr.optJSONObject(i)?.let(::parseThread) }
     }
 
     private fun norm(t: String) = Feedback.normTitle(t)
@@ -472,8 +529,7 @@ Answer with JSON only, no prose:
         const val PAGE = 20
         /** Bumped when the algorithm changes, so an old cached set is replaced at once. */
         const val VERSION = 2
-        private const val MAX_TOKENS = 24_000
-        private const val THINKING_TOKENS = 8_000
+        private const val MAX_TOKENS = 12_000
         private const val SEEDS = 12
         private const val PER_SEED = 8
         private const val PREVIEWS = 20

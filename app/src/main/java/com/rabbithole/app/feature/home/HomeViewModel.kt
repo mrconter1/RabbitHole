@@ -99,6 +99,14 @@ class HomeViewModel(
         }
         // The job decides for itself whether a refresh is due; asking is cheap.
         if (recommender.hasKey) picksJobs.run(PicksWorker.AUTO)
+        // While a set is being made, show it growing: the first article lands seconds in.
+        viewModelScope.launch {
+            recommender.live.collect { set ->
+                if (set != null && set.items.isNotEmpty()) {
+                    _picks.value = _picks.value.copy(items = set.items, threads = set.threads.ifEmpty { _picks.value.threads })
+                }
+            }
+        }
         viewModelScope.launch {
             var wasRunning = false
             picksJobs.state.collect { job ->

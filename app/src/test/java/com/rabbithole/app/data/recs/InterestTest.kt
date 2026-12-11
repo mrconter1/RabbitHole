@@ -139,4 +139,37 @@ class InterestTest {
         val page = Selection.page(ranked, count = 5, discoveryCount = 3, threadWeights = mapOf("only" to 100.0)) { it }
         assertEquals(5, page.size)
     }
+
+    @Test
+    fun `picks come out of the stream as soon as each one is complete`() {
+        val doc = """Here you go: {"threads":[{"name":"A {odd} name","weight":60}],"profile":"You like [brackets] and \"quotes\".",""" +
+            """"recommendations":[{"title":"One","reason":"has } and ] inside","meta":{"x":[1,2]}},{"title":"Two","reason":"r"}]}"""
+        val stream = StreamedArrays(setOf("threads", "recommendations"))
+        val seen = ArrayList<Pair<String, String>>()
+        var afterFirstPick = -1
+        doc.chunked(7).forEachIndexed { i, piece ->
+            seen += stream.feed(piece)
+            if (afterFirstPick < 0 && seen.any { it.first == "recommendations" }) afterFirstPick = i
+        }
+        assertEquals(listOf("threads", "recommendations", "recommendations"), seen.map { it.first })
+        assertEquals("""{"name":"A {odd} name","weight":60}""", seen[0].second)
+        assertTrue(seen[1].second.startsWith("""{"title":"One""") && seen[1].second.endsWith("""{"x":[1,2]}}"""))
+        assertEquals("""{"title":"Two","reason":"r"}""", seen[2].second)
+        // The first pick was handed over before the document ended.
+        assertTrue(afterFirstPick < doc.chunked(7).size - 1)
+        assertEquals(doc, stream.all)
+    }
+
+    @Test
+    fun `page grows pick by pick and gives the same result as all at once`() {
+        val ranked = (1..10).map { RankedPick("Collapse$it", "Collapse", false) } +
+            (1..3).map { RankedPick("Math$it", "Open problems", false) } +
+            (1..6).map { RankedPick("New$it", "Collapse", true) }
+        val weights = mapOf("collapse" to 60.0, "open problems" to 40.0)
+        val builder = PageBuilder<RankedPick>(10, 5).also { it.threadWeights = weights }
+        assertTrue(builder.offer(ranked[0], ranked[0]))
+        assertEquals(1, builder.page.size)
+        ranked.drop(1).forEach { builder.offer(it, it) }
+        assertEquals(Selection.page(ranked, 10, 5, weights) { it }, builder.finish())
+    }
 }

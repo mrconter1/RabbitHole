@@ -257,13 +257,47 @@ object Feedback {
 /** A verified suggestion on its way through selection. */
 data class RankedPick(val title: String, val thread: String, val discovery: Boolean)
 
+/**
+ * Makes the final page from the model's ranking, one pick at a time so the page can
+ * grow on screen while the answer is still arriving: [discoveryCount] discovery picks,
+ * the rest spread over interest threads in proportion to their weight (plus one, so a
+ * small thread still gets a seat and a big one cannot take the page). What the caps
+ * turn away is kept and fills the page at the end if it came out short.
+ */
+class PageBuilder<T>(private val count: Int, private val discoveryCount: Int) {
+    /** Thread name (trimmed, lower case) to weight; may be set after the first offers. */
+    var threadWeights: Map<String, Double> = emptyMap()
+    private val taken = ArrayList<T>()
+    private val skipped = ArrayList<T>()
+    private val perThread = HashMap<String, Int>()
+    private var disc = 0
+    private var deep = 0
+
+    private fun cap(thread: String): Int {
+        val deepenCount = (count - discoveryCount).coerceAtLeast(0)
+        val sum = threadWeights.values.sum().takeIf { it > 0 } ?: 1.0
+        val w = threadWeights[thread] ?: return 2
+        return ceil(w / sum * deepenCount).toInt() + 1
+    }
+
+    /** True when the pick takes a seat on the page now. */
+    fun offer(item: T, pick: RankedPick): Boolean {
+        val deepenCount = (count - discoveryCount).coerceAtLeast(0)
+        val t = pick.thread.trim().lowercase()
+        val ok = if (pick.discovery) disc < discoveryCount else deep < deepenCount && (perThread[t] ?: 0) < cap(t)
+        if (!ok) { skipped += item; return false }
+        if (pick.discovery) disc++ else { deep++; perThread[t] = (perThread[t] ?: 0) + 1 }
+        taken += item
+        return true
+    }
+
+    val page: List<T> get() = taken.toList()
+
+    /** The page, filled from what was turned away, in rank order, if it is short. */
+    fun finish(): List<T> = (taken + skipped.take((count - taken.size).coerceAtLeast(0))).take(count)
+}
+
 object Selection {
-    /**
-     * Takes the model's ranking and makes the final page: [discoveryCount] discovery picks,
-     * the rest spread over interest threads in proportion to their weight (plus one, so a
-     * small thread still gets a seat and a big one cannot take the page). If the caps
-     * leave the page short it is filled from what was skipped, in rank order.
-     */
     fun <T> page(
         ranked: List<T>,
         count: Int,
@@ -271,32 +305,71 @@ object Selection {
         threadWeights: Map<String, Double>,
         key: (T) -> RankedPick,
     ): List<T> {
-        val deepenCount = (count - discoveryCount).coerceAtLeast(0)
-        val sum = threadWeights.values.sum().takeIf { it > 0 } ?: 1.0
-        fun cap(thread: String): Int {
-            val w = threadWeights[thread.trim().lowercase()] ?: return 2
-            return ceil(w / sum * deepenCount).toInt() + 1
-        }
-        val taken = LinkedHashSet<T>()
-        val perThread = HashMap<String, Int>()
-        var disc = 0
-        var deep = 0
-        for (p in ranked) {
-            val k = key(p)
-            if (k.discovery) {
-                if (disc < discoveryCount) { taken += p; disc++ }
-            } else {
-                val t = k.thread.trim().lowercase()
-                if (deep < deepenCount && (perThread[t] ?: 0) < cap(t)) {
-                    taken += p; deep++; perThread[t] = (perThread[t] ?: 0) + 1
+        val builder = PageBuilder<T>(count, discoveryCount).also { it.threadWeights = threadWeights }
+        ranked.forEach { builder.offer(it, key(it)) }
+        return builder.finish()
+    }
+}
+
+/**
+ * Pulls finished objects out of named arrays of a JSON document while it is still
+ * being written: fed the text piece by piece, it returns each `{...}` of
+ * `"recommendations":[...]` (or any array in [arrays] of the top-level object) the
+ * moment its closing brace arrives. This is what lets a suggestion show a few seconds
+ * into the answer instead of after all of it.
+ */
+class StreamedArrays(private val arrays: Set<String>) {
+    private val text = StringBuilder()
+    private var pos = 0
+    private var depthObj = 0
+    private var depthArr = 0
+    private var inString = false
+    private var escape = false
+    private var stringStart = 0
+    private var lastString = ""
+    private var current: String? = null
+    private var objStart = -1
+
+    fun feed(chunk: String): List<Pair<String, String>> {
+        text.append(chunk)
+        val out = ArrayList<Pair<String, String>>()
+        while (pos < text.length) {
+            val c = text[pos]
+            if (inString) {
+                when {
+                    escape -> escape = false
+                    c == '\\' -> escape = true
+                    c == '"' -> {
+                        inString = false
+                        if (depthObj == 1 && depthArr == 0) lastString = text.substring(stringStart, pos)
+                    }
+                }
+            } else when (c) {
+                '"' -> { inString = true; stringStart = pos + 1 }
+                '{' -> {
+                    if (current != null && depthObj == 1 && depthArr == 1) objStart = pos
+                    depthObj++
+                }
+                '}' -> {
+                    depthObj--
+                    if (current != null && depthObj == 1 && depthArr == 1 && objStart >= 0) {
+                        out += current!! to text.substring(objStart, pos + 1)
+                        objStart = -1
+                    }
+                }
+                '[' -> {
+                    if (depthObj == 1 && depthArr == 0 && lastString in arrays) current = lastString
+                    depthArr++
+                }
+                ']' -> {
+                    depthArr--
+                    if (depthArr == 0) current = null
                 }
             }
+            pos++
         }
-        val out = ranked.filter { it in taken }.toMutableList()
-        for (p in ranked) {
-            if (out.size >= count) break
-            if (p !in taken) out += p
-        }
-        return out.take(count)
+        return out
     }
+
+    val all: String get() = text.toString()
 }
