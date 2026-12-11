@@ -104,6 +104,13 @@ class WikipediaRepository(private val service: WikipediaService) {
         }
     }
 
+    /**
+     * Articles whose text is most like [title] (CirrusSearch "morelike:"): the
+     * content-based neighbours used as recommendation candidates. Empty on failure.
+     */
+    suspend fun related(lang: String, title: String, limit: Int = 8): List<SearchResult> =
+        searchOne(lang, "morelike:$title", limit)
+
     private suspend fun searchOne(lang: String, query: String, limit: Int): List<SearchResult> =
         withContext(Dispatchers.IO) {
             runCatching {

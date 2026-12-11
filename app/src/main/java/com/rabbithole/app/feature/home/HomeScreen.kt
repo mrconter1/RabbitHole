@@ -37,6 +37,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -74,7 +75,7 @@ fun HomeScreen(
     val container = rememberContainer()
     val vm: HomeViewModel = viewModel(
         factory = containerFactory(container) {
-            HomeViewModel(it.wikiRepository, it.readingRepository, it.settingsRepository, it.recommender)
+            HomeViewModel(it.wikiRepository, it.readingRepository, it.settingsRepository, it.recommender, it.eventLog, it.picksJobs)
         },
     )
     val picks by vm.picks.collectAsStateWithLifecycle()
@@ -185,7 +186,11 @@ fun HomeScreen(
                     // One short line; tap for the full profile.
                     var expanded by remember { mutableStateOf(false) }
                     Text(
-                        if (expanded || picks.summary.isBlank()) picks.profile else picks.summary,
+                        if (expanded || picks.summary.isBlank()) {
+                            // The full picture: the profile, then each interest thread with its weight and trend.
+                            (listOf(picks.profile) + picks.threads.map { "${it.name} - ${it.weight}%, ${it.trend}" })
+                                .joinToString("\n")
+                        } else picks.summary,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.bodyMedium,
                         fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
@@ -224,6 +229,8 @@ fun HomeScreen(
                         color = MaterialTheme.colorScheme.outlineVariant,
                     )
                 }
+                // Composed means on screen (or about to be): that is an impression.
+                LaunchedEffect(pick.title) { vm.onPickSeen(pick) }
                 PickRow(pick) { onOpenArticle(pick.lang, pick.title, Via.RECOMMENDED) }
             }
             if (picks.items.isNotEmpty()) {

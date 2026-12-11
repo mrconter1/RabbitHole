@@ -7,6 +7,7 @@ import com.rabbithole.app.data.ImageCache
 import com.rabbithole.app.data.LegacyEdgeClassifier
 import com.rabbithole.app.data.ReadingRepository
 import com.rabbithole.app.data.Recommender
+import com.rabbithole.app.data.recs.PicksJobs
 import com.rabbithole.app.data.TopicFetcher
 import com.rabbithole.app.data.local.RabbitDatabase
 import com.rabbithole.app.data.remote.WikipediaRepository
@@ -76,6 +77,9 @@ class AppContainer(context: Context) {
 
     /** LLM reading suggestions from the whole read history. */
     val recommender: Recommender = Recommender(context, okHttp, readingRepository, eventLog, wikiRepository)
+
+    /** Runs the recommender as a background job, so it survives leaving the app. */
+    val picksJobs: PicksJobs = PicksJobs(context)
 
     /** Article images, kept for 30 days. */
     val imageCache: ImageCache = ImageCache(context, okHttp)

@@ -93,6 +93,7 @@ class ReadingRepository(
     suspend fun allArticles(): List<ArticleEntity> = articleDao.observeAll().first()
     fun observeSessionsFor(id: String): Flow<List<ReadingSessionEntity>> =
         sessionDao.observeForArticle(id)
+    suspend fun allSessions(): List<ReadingSessionEntity> = sessionDao.observeAll().first()
     fun observeAllSessions(): Flow<List<ReadingSessionEntity>> = sessionDao.observeAll()
     fun observeEdges(): Flow<List<GraphEdgeEntity>> = graphDao.observeEdges()
     fun observeArticleCount(): Flow<Int> = articleDao.observeCount()

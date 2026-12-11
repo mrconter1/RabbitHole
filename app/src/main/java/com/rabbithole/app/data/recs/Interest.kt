@@ -1,0 +1,302 @@
+package com.rabbithole.app.data.recs
+
+import com.rabbithole.app.data.local.ArticleEntity
+import com.rabbithole.app.data.local.EventEntity
+import com.rabbithole.app.data.local.EventType
+import com.rabbithole.app.data.local.ReadingSessionEntity
+import com.rabbithole.app.data.local.Via
+import java.time.Instant
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.ZoneId
+import kotlin.math.ceil
+import kotlin.math.ln
+import kotlin.math.min
+import kotlin.math.pow
+
+/*
+ * The deterministic half of the recommender: everything that can be worked out from the
+ * reading log without a model. Pure functions, no Android, covered by unit tests.
+ *
+ * Ideas borrowed from the recommender literature, scaled down to one reader:
+ * - dwell time as the interest signal, with a quick close as weak negative feedback
+ *   (Wu et al., "Neural News Recommendation with Negative Feedback", 2021);
+ * - separate long-term and short-term interest (LSTUR-style, and the static / short /
+ *   long profiles of SERAL, 2025), here as all-time, 30-day and 7-day reading time;
+ * - several interests side by side instead of one taste vector (multi-interest
+ *   modelling, e.g. LDMI 2025), here as areas with their own weight and trend;
+ * - calibration: suggestions spread over interests in proportion to their weight
+ *   (Steck, "Calibrated Recommendations", 2018);
+ * - impression discounting: something shown again and again and never opened is dropped.
+ */
+
+const val DAY_MS = 86_400_000L
+
+/** Opened and left almost at once: read under this long and under [BOUNCE_SHARE] of it. */
+const val BOUNCE_MS = 20_000L
+const val BOUNCE_SHARE = 0.05
+
+/** Half-life of the short-term interest signal, in days. */
+const val RECENT_HALF_LIFE_DAYS = 14.0
+
+/** A suggestion seen on this many different days without being opened is retired. */
+const val RETIRE_AFTER_SEEN_DAYS = 3
+
+/** A suggestion that was opened counts as a hit when read at least this long. */
+const val HIT_MS = 120_000L
+
+data class Labels(val subject: String, val field: String?, val kind: String)
+
+/** One read article with the exact time spent on it, overall and lately. */
+data class ArticleSignal(
+    val article: ArticleEntity,
+    val labels: Labels,
+    val totalMs: Long,
+    val ms7: Long,
+    val ms30: Long,
+    /** Engaged time as a share of the estimated read time (above 1 = re-read or studied). */
+    val share: Double,
+    /** How many different days it was read on. */
+    val days: Int,
+    val bounced: Boolean,
+    /** All-time interest: reading time with diminishing returns, completion and return visits. */
+    val longScore: Double,
+    /** Current interest: the same, on reading time that fades with a two-week half-life. */
+    val recentScore: Double,
+)
+
+/** One area of reading (subject, or subject / field) seen from a distance. */
+data class Area(
+    val name: String,
+    val articles: Int,
+    /** Articles really read, not just opened. */
+    val deep: Int,
+    val totalMs: Long,
+    val ms30: Long,
+    val ms7: Long,
+    val firstAt: Long,
+    val lastAt: Long,
+    /** Different calendar months with reading in this area. */
+    val months: Int,
+    val trend: String,
+)
+
+object InterestModel {
+
+    fun signals(
+        articles: List<ArticleEntity>,
+        sessions: List<ReadingSessionEntity>,
+        now: Long,
+        zone: ZoneId = ZoneId.systemDefault(),
+        labels: (ArticleEntity) -> Labels,
+    ): List<ArticleSignal> {
+        val byArticle = sessions.groupBy { it.articleId }
+        return articles.map { a ->
+            val own = byArticle[a.id].orEmpty()
+            val ms7 = own.filter { it.endedAt >= now - 7 * DAY_MS }.sumOf { it.engagedMs }
+            val ms30 = own.filter { it.endedAt >= now - 30 * DAY_MS }.sumOf { it.engagedMs }
+            val share = if (a.estimatedReadMs > 0) a.totalEngagedMs.toDouble() / a.estimatedReadMs else 0.0
+            val days = own.map { day(it.startedAt, zone) }.distinct().size.coerceAtLeast(1)
+            val bounced = a.totalEngagedMs < BOUNCE_MS && share < BOUNCE_SHARE
+            val completion = 0.5 + min(share, 1.0)
+            val revisit = 1.0 + 0.25 * ln(days.toDouble())
+            val fadedMin = own.sumOf { s ->
+                val ageDays = (now - s.endedAt).coerceAtLeast(0) / DAY_MS.toDouble()
+                s.engagedMs / 60_000.0 * 0.5.pow(ageDays / RECENT_HALF_LIFE_DAYS)
+            }
+            ArticleSignal(
+                article = a, labels = labels(a), totalMs = a.totalEngagedMs, ms7 = ms7, ms30 = ms30,
+                share = share, days = days, bounced = bounced,
+                longScore = if (bounced) 0.0 else ln(1 + a.totalEngagedMs / 60_000.0) * completion * revisit,
+                recentScore = if (bounced) 0.0 else ln(1 + fadedMin) * completion,
+            )
+        }
+    }
+
+    /**
+     * The step back: reading time per area over the whole history, the last 30 days and
+     * the last 7, so one long evening cannot pass for the whole reader.
+     */
+    fun areas(signals: List<ArticleSignal>, now: Long, zone: ZoneId = ZoneId.systemDefault()): List<Area> {
+        val total = signals.sumOf { it.totalMs }.coerceAtLeast(1)
+        val total30 = signals.sumOf { it.ms30 }
+        return signals.groupBy { s -> listOfNotNull(s.labels.subject, s.labels.field).joinToString(" / ") }
+            .map { (name, list) ->
+                val ms = list.sumOf { it.totalMs }
+                val ms30 = list.sumOf { it.ms30 }
+                val last = list.maxOf { it.article.lastReadAt }
+                val shareAll = ms.toDouble() / total
+                val share30 = if (total30 > 0) ms30.toDouble() / total30 else 0.0
+                val trend = when {
+                    now - last > 60 * DAY_MS -> "dormant"
+                    list.minOf { it.article.firstReadAt } > now - 30 * DAY_MS -> "new"
+                    total30 > 0 && share30 > shareAll * 1.5 -> "rising"
+                    total30 > 0 && share30 < shareAll * 0.5 -> "fading"
+                    else -> "steady"
+                }
+                Area(
+                    name = name, articles = list.size,
+                    deep = list.count { it.totalMs >= 180_000 || it.share >= 0.5 },
+                    totalMs = ms, ms30 = ms30, ms7 = list.sumOf { it.ms7 },
+                    firstAt = list.minOf { it.article.firstReadAt }, lastAt = last,
+                    months = list.flatMap { listOf(month(it.article.firstReadAt, zone), month(it.article.lastReadAt, zone)) }
+                        .distinct().size,
+                    trend = trend,
+                )
+            }.sortedByDescending { it.totalMs }
+    }
+
+    /** Per calendar month: total minutes and the areas that took most of them. */
+    fun timeline(
+        signals: List<ArticleSignal>,
+        sessions: List<ReadingSessionEntity>,
+        zone: ZoneId = ZoneId.systemDefault(),
+        top: Int = 4,
+    ): List<Pair<YearMonth, List<Pair<String, Long>>>> {
+        val subjectOf = signals.associate { it.article.id to it.labels.subject }
+        return sessions.filter { it.articleId in subjectOf }
+            .groupBy { month(it.startedAt, zone) }.toSortedMap()
+            .map { (m, list) ->
+                m to list.groupBy { subjectOf.getValue(it.articleId) }
+                    .mapValues { e -> e.value.sumOf { it.engagedMs } }
+                    .entries.sortedByDescending { it.value }.take(top).map { it.key to it.value }
+            }
+    }
+
+    /**
+     * Articles to look for neighbours of: the strongest all-time interests and the
+     * strongest current ones, alternating, at most two per area so one topic cannot
+     * fill the candidate pool.
+     */
+    fun seeds(signals: List<ArticleSignal>, count: Int): List<ArticleSignal> {
+        val long = signals.filter { it.longScore > 0 }.sortedByDescending { it.longScore }
+        val recent = signals.filter { it.recentScore > 0.05 }.sortedByDescending { it.recentScore }
+        val out = ArrayList<ArticleSignal>()
+        val perArea = HashMap<String, Int>()
+        fun offer(s: ArticleSignal?) {
+            if (s == null || out.size >= count || out.any { it.article.id == s.article.id }) return
+            val key = s.labels.subject + "/" + s.labels.field
+            if ((perArea[key] ?: 0) >= 2) return
+            perArea[key] = (perArea[key] ?: 0) + 1
+            out += s
+        }
+        for (i in 0 until maxOf(long.size, recent.size)) {
+            offer(long.getOrNull(i)); offer(recent.getOrNull(i))
+            if (out.size >= count) break
+        }
+        return out
+    }
+
+    private fun day(ms: Long, zone: ZoneId): LocalDate = Instant.ofEpochMilli(ms).atZone(zone).toLocalDate()
+    private fun month(ms: Long, zone: ZoneId): YearMonth = YearMonth.from(Instant.ofEpochMilli(ms).atZone(zone))
+}
+
+/** What happened to earlier suggestions: the only ground truth about the recommender itself. */
+data class PickFeedback(
+    /** Opened from the suggestions and really read: title to engaged ms. */
+    val hits: List<Pair<String, Long>>,
+    /** Opened from the suggestions and left quickly. */
+    val dropped: List<Pair<String, Long>>,
+    /** Seen but not opened yet: title to number of different days seen. */
+    val seenNotOpened: Map<String, Int>,
+    /** Seen on [RETIRE_AFTER_SEEN_DAYS] or more days and never opened: never suggest again. */
+    val retired: Set<String>,
+    /** Share of the next page that should be discovery picks, learned from hits. */
+    val discoveryShare: Double,
+) {
+    companion object {
+        val NONE = PickFeedback(emptyList(), emptyList(), emptyMap(), emptySet(), DEFAULT_DISCOVERY)
+        const val DEFAULT_DISCOVERY = 0.5
+    }
+}
+
+object Feedback {
+
+    fun normTitle(t: String) = t.replace('_', ' ').trim().lowercase()
+    private fun titleOf(articleId: String) = articleId.substringAfter(':')
+
+    fun of(
+        events: List<EventEntity>,
+        articles: List<ArticleEntity>,
+        zone: ZoneId = ZoneId.systemDefault(),
+    ): PickFeedback {
+        val read = articles.associateBy { normTitle(it.title) }
+        val seen = events.filter { it.type == EventType.PICK_SEEN && it.articleId != null }
+        val seenDays = seen.groupBy { normTitle(titleOf(it.articleId!!)) }
+            .mapValues { e -> e.value.map { Instant.ofEpochMilli(it.at).atZone(zone).toLocalDate() }.distinct().size }
+        val display = seen.associate { normTitle(titleOf(it.articleId!!)) to titleOf(it.articleId!!).replace('_', ' ') }
+
+        val openedViaPicks = events
+            .filter { it.type == EventType.ARTICLE_OPEN && it.via == Via.RECOMMENDED && it.articleId != null }
+            .map { normTitle(titleOf(it.articleId!!)) }.distinct()
+        val outcomes = openedViaPicks.mapNotNull { read[it] }.map { it.displayTitle to it.totalEngagedMs }
+
+        // Two arms, discovery and deepening; a hit is a seen suggestion later read for real.
+        // Beta(1,1) prior, posterior means compared; too little data keeps the default.
+        val arms = seen.groupBy { normTitle(titleOf(it.articleId!!)) }.mapValues { it.value.last().text == "discovery" }
+        fun rate(discovery: Boolean): Pair<Double, Int> {
+            val titles = arms.filterValues { it == discovery }.keys
+            val hits = titles.count { (read[it]?.totalEngagedMs ?: 0) >= HIT_MS }
+            return (hits + 1.0) / (titles.size + 2.0) to titles.size
+        }
+        val (rd, nd) = rate(true)
+        val (rk, nk) = rate(false)
+        val share = if (nd < 8 || nk < 8) PickFeedback.DEFAULT_DISCOVERY else (rd / (rd + rk)).coerceIn(0.35, 0.65)
+
+        val notOpened = seenDays.filterKeys { it !in read }
+        return PickFeedback(
+            hits = outcomes.filter { it.second >= HIT_MS }.sortedByDescending { it.second },
+            dropped = outcomes.filter { it.second < HIT_MS },
+            seenNotOpened = notOpened.mapKeys { display[it.key] ?: it.key },
+            retired = notOpened.filterValues { it >= RETIRE_AFTER_SEEN_DAYS }.keys,
+            discoveryShare = share,
+        )
+    }
+}
+
+/** A verified suggestion on its way through selection. */
+data class RankedPick(val title: String, val thread: String, val discovery: Boolean)
+
+object Selection {
+    /**
+     * Takes the model's ranking and makes the final page: [discoveryCount] discovery picks,
+     * the rest spread over interest threads in proportion to their weight (plus one, so a
+     * small thread still gets a seat and a big one cannot take the page). If the caps
+     * leave the page short it is filled from what was skipped, in rank order.
+     */
+    fun <T> page(
+        ranked: List<T>,
+        count: Int,
+        discoveryCount: Int,
+        threadWeights: Map<String, Double>,
+        key: (T) -> RankedPick,
+    ): List<T> {
+        val deepenCount = (count - discoveryCount).coerceAtLeast(0)
+        val sum = threadWeights.values.sum().takeIf { it > 0 } ?: 1.0
+        fun cap(thread: String): Int {
+            val w = threadWeights[thread.trim().lowercase()] ?: return 2
+            return ceil(w / sum * deepenCount).toInt() + 1
+        }
+        val taken = LinkedHashSet<T>()
+        val perThread = HashMap<String, Int>()
+        var disc = 0
+        var deep = 0
+        for (p in ranked) {
+            val k = key(p)
+            if (k.discovery) {
+                if (disc < discoveryCount) { taken += p; disc++ }
+            } else {
+                val t = k.thread.trim().lowercase()
+                if (deep < deepenCount && (perThread[t] ?: 0) < cap(t)) {
+                    taken += p; deep++; perThread[t] = (perThread[t] ?: 0) + 1
+                }
+            }
+        }
+        val out = ranked.filter { it in taken }.toMutableList()
+        for (p in ranked) {
+            if (out.size >= count) break
+            if (p !in taken) out += p
+        }
+        return out.take(count)
+    }
+}
