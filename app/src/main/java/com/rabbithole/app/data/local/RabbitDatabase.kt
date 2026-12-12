@@ -15,7 +15,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         NodePositionEntity::class,
         EventEntity::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = false,
 )
 abstract class RabbitDatabase : RoomDatabase() {
@@ -83,6 +83,37 @@ abstract class RabbitDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v5: no schema change; repairs time counted while the app was in the background.
+         * A touch right after leaving restarted the reading clock and the frozen app could
+         * not stop it (Vukovar massacre 331 min, Aurelian 154 min, see ReadingClock). The
+         * lifecycle pause always ends a real stretch before the app's background event, so a
+         * session with a background event inside it ran on in the background: it now ends
+         * there, and the article total loses the same amount. The event log is left as it was.
+         */
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TEMP TABLE `session_fix` AS SELECT s.`id` AS id, s.`articleId` AS articleId, " +
+                        "MIN(e.`at`) AS newEnd, s.`startedAt` AS startedAt, s.`engagedMs` AS engagedMs " +
+                        "FROM `reading_sessions` s JOIN `events` e ON e.`type` = '${EventType.APP_BACKGROUND}' " +
+                        "AND e.`at` > s.`startedAt` AND e.`at` < s.`endedAt` GROUP BY s.`id`"
+                )
+                db.execSQL(
+                    "UPDATE `articles` SET `totalEngagedMs` = MAX(0, `totalEngagedMs` - (" +
+                        "SELECT SUM(f.engagedMs - MIN(f.engagedMs, f.newEnd - f.startedAt)) FROM `session_fix` f " +
+                        "WHERE f.articleId = `articles`.`id`)) WHERE `id` IN (SELECT articleId FROM `session_fix`)"
+                )
+                db.execSQL(
+                    "UPDATE `reading_sessions` SET " +
+                        "`engagedMs` = MIN(`engagedMs`, (SELECT f.newEnd - f.startedAt FROM `session_fix` f WHERE f.id = `reading_sessions`.`id`)), " +
+                        "`endedAt` = (SELECT f.newEnd FROM `session_fix` f WHERE f.id = `reading_sessions`.`id`) " +
+                        "WHERE `id` IN (SELECT id FROM `session_fix`)"
+                )
+                db.execSQL("DROP TABLE `session_fix`")
+            }
+        }
+
         @Volatile
         private var INSTANCE: RabbitDatabase? = null
 
@@ -93,7 +124,7 @@ abstract class RabbitDatabase : RoomDatabase() {
                     RabbitDatabase::class.java,
                     "rabbithole.db",
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .build()
                     .also { INSTANCE = it }
             }

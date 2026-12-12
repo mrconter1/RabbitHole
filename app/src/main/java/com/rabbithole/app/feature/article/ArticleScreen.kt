@@ -132,7 +132,11 @@ fun ArticleScreen(
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_RESUME -> vm.onScreenResumed("lifecycle")
+                Lifecycle.Event.ON_RESUME -> {
+                    vm.onScreenResumed("lifecycle")
+                    // Restart the idle timer too, or a return without a touch would run unchecked.
+                    activityTick++
+                }
                 Lifecycle.Event.ON_PAUSE -> vm.onScreenPaused("lifecycle")
                 else -> {}
             }
@@ -156,6 +160,7 @@ fun ArticleScreen(
     val idleTimeoutFlow = remember { container.settingsRepository.settings.map { it.idleTimeoutSec } }
     val idleTimeoutSec by idleTimeoutFlow.collectAsStateWithLifecycle(initialValue = DEFAULT_IDLE_TIMEOUT_SEC)
     LaunchedEffect(activityTick, idleTimeoutSec) {
+        vm.setIdleTimeoutSec(idleTimeoutSec)
         vm.onScreenResumed("activity")
         idlePaused = false
         delay(idleTimeoutSec * 1_000L)

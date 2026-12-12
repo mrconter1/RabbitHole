@@ -62,9 +62,8 @@ class ArticleViewModel(
 
     private var settings: AppSettings = AppSettings()
 
-    // Tracking. `resumeAt` doubles as the paused/active flag: null means paused (either
-    // backgrounded or idle), non-null holds the start of the current engaged interval.
-    private var resumeAt: Long? = null
+    // Tracking. The clock decides what counts; see ReadingClock for the rules.
+    private val clock = ReadingClock()
     private var tickerJob: Job? = null
 
     /** Engaged time already persisted in the DB; the live total adds the running interval. */
@@ -184,17 +183,20 @@ class ArticleViewModel(
     // ---- Read tracking (driven by the screen's lifecycle and by touch idleness) ----
 
     /** Persisted total plus the currently running interval, if any. */
-    private fun liveEngagedMs(): Long =
-        persistedEngagedMs + (resumeAt?.let { System.currentTimeMillis() - it } ?: 0L)
+    private fun liveEngagedMs(): Long = persistedEngagedMs + clock.runningMs()
+
+    fun setIdleTimeoutSec(sec: Int) {
+        clock.idleTimeoutMs = sec * 1_000L
+    }
 
     /**
-     * Marks the start of an engaged interval. Idempotent: a screen-lifecycle resume and an
-     * idle-timeout resume can both fire without one clobbering the other's start time.
+     * "lifecycle" means the screen came to the front; anything else is a touch or scroll,
+     * which only counts while the screen is in front. Idempotent while the clock runs.
      * Starts a 1s ticker so the visible engaged time counts up in real time.
      */
     fun onScreenResumed(reason: String) {
-        if (resumeAt != null) return
-        resumeAt = System.currentTimeMillis()
+        val started = if (reason == "lifecycle") clock.toFront() else clock.activity()
+        if (!started) return
         log(EventType.READ_RESUME, text = reason)
         tickerJob?.cancel()
         tickerJob = viewModelScope.launch {
@@ -216,14 +218,12 @@ class ArticleViewModel(
         viewModelScope.launch(NonCancellable) {
             readingRepo.saveScrollProgress(articleId, latestScrollProgress)
         }
-        val start = resumeAt ?: return
-        resumeAt = null
-        val now = System.currentTimeMillis()
-        val engaged = now - start
+        val stretch = (if (reason == "idle") clock.idle() else clock.toBack()) ?: return
+        val engaged = stretch.ms
         log(EventType.READ_PAUSE, text = reason, value = engaged.toDouble())
         if (engaged <= 0) return
         viewModelScope.launch(NonCancellable) {
-            readingRepo.recordSession(articleId, start, now, engaged)
+            readingRepo.recordSession(articleId, stretch.start, stretch.end, engaged)
             readingRepo.observeArticle(articleId).first()?.let {
                 persistedEngagedMs = it.totalEngagedMs
                 _state.value = _state.value.copy(engagedMs = liveEngagedMs())
