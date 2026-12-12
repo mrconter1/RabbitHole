@@ -10,6 +10,7 @@ import com.rabbithole.app.data.Recommender
 import com.rabbithole.app.data.local.ArticleEntity
 import com.rabbithole.app.data.local.EventType
 import com.rabbithole.app.data.recs.Feedback
+import com.rabbithole.app.data.recs.HIT_MS
 import com.rabbithole.app.data.recs.PicksJobs
 import com.rabbithole.app.data.recs.PicksWorker
 import com.rabbithole.app.data.remote.WikipediaRepository
@@ -71,10 +72,13 @@ class HomeViewModel(
         }
     )
 
-    /** The suggestions minus anything opened since they were made: a read article leaves the list at once. */
+    /**
+     * The suggestions minus anything really read since they were made (two minutes, [HIT_MS]).
+     * A quick look to see what an article is about leaves it on the list.
+     */
     val picks: StateFlow<RecommendUi> = combine(_picks, readingRepo.observeAllArticles()) { ui, read ->
-        val opened = read.map { Feedback.normTitle(it.title) }.toSet()
-        ui.copy(items = ui.items.filter { Feedback.normTitle(it.title) !in opened })
+        val readProperly = read.filter { it.totalEngagedMs >= HIT_MS }.map { Feedback.normTitle(it.title) }.toSet()
+        ui.copy(items = ui.items.filter { Feedback.normTitle(it.title) !in readProperly })
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), _picks.value)
 
     private val seenToday = HashSet<String>()
