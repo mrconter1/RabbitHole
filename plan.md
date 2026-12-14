@@ -4,9 +4,8 @@ A Wikipedia reader that tracks what you've actually read and grows your knowledg
 
 ## Phase 0 - Play Account Setup
 *Slowest/most bureaucratic part - start this first, runs in parallel with building.*
-- [ ] Register new Play Developer account under **mrconter1@gmail.com** as "Yourself" (Personal) - old ThinkInc2 account is closed for inactivity, $25 gone, not recoverable
-- [ ] Pay $25 one-time fee, complete government-ID verification
-- [ ] (Optional) Invite rasmus.lindahl1996@gmail.com as admin to operate from preferred email
+- [ ] Register a Play Developer account (Personal)
+- [ ] Complete the registration and government-ID verification
 - [ ] Pick a reusable developer/publisher name (no "Wiki"/"Wikipedia" - affiliation risk)
 
 ## Phase 1 - Foundation
@@ -85,5 +84,3 @@ A Wikipedia reader that tracks what you've actually read and grows your knowledg
 ---
 
 **Order rationale:** Phase 0 runs in the background from day one (verification is slow). Phase 2 is a usable app on its own. Phases 3-5 are the differentiator and each depends on the previous. Ship at Phase 6 - offline is the biggest engineering risk and shouldn't block launch.
-
-**Monetization:** free at launch, no paid tier - sidesteps competing with the free official Wikipedia app and skips all payments setup. Free-core / paid-unlock (graph, stats, offline) or an optional tip jar remain open as future options if it gains traction.

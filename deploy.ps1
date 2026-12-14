@@ -4,15 +4,19 @@
 #   1. any already-connected adb device (USB or previously-connected WiFi)
 #   2. wireless auto-discovery over mDNS (phone must have Wireless debugging on,
 #      and have been paired to this PC once before)
-# Falls back to copying the APK into OneDrive if no device can be reached.
+# Falls back to copying the APK into a folder of your choice (for example a synced
+# cloud folder) if no device can be reached. The folder comes from -DestDir or the
+# RABBITHOLE_DEPLOY_DIR environment variable; with neither set the copy is skipped.
 #
 # Usage:
 #   .\deploy.ps1                 # build + install on phone (WiFi or USB)
-#   .\deploy.ps1 -OneDrive       # also copy the APK to OneDrive
+#   .\deploy.ps1 -DestDir D:\Apps\Rabbithole   # also copy the APK to that folder
+#   .\deploy.ps1 -Copy           # also copy the APK to $env:RABBITHOLE_DEPLOY_DIR
 #   .\deploy.ps1 -NoLaunch       # install but don't relaunch the app
 
 param(
-    [switch]$OneDrive,
+    [string]$DestDir = $env:RABBITHOLE_DEPLOY_DIR,
+    [switch]$Copy,
     [switch]$NoLaunch
 )
 
@@ -76,14 +80,19 @@ if ($device) {
     Write-Host "Installed on $device." -ForegroundColor Green
 } else {
     Write-Host "No device reachable over USB or WiFi." -ForegroundColor Yellow
-    $OneDrive = $true  # force the fallback so the build isn't wasted
+    $Copy = $true  # force the fallback so the build isn't wasted
     Write-Host "Tip: enable Wireless debugging on the phone (same WiFi), then re-run." -ForegroundColor DarkYellow
 }
 
-# --- Optional / fallback: copy to OneDrive ---
-if ($OneDrive) {
-    $destDir = Join-Path $env:USERPROFILE "OneDrive - Rektron Aktiebolag\Apps\Rabbithole"
-    if (-not (Test-Path $destDir)) { New-Item -ItemType Directory -Force -Path $destDir | Out-Null }
-    Copy-Item $apk (Join-Path $destDir "rabbithole-latest.apk") -Force
-    Write-Host "Copied APK to OneDrive\Apps\Rabbithole\rabbithole-latest.apk" -ForegroundColor Green
+# --- Optional / fallback: copy the APK to a folder ---
+if ($Copy -or $PSBoundParameters.ContainsKey('DestDir')) {
+    if ([string]::IsNullOrWhiteSpace($DestDir)) {
+        Write-Host "Skipping the APK copy: no destination set. Pass -DestDir <folder> or set RABBITHOLE_DEPLOY_DIR." -ForegroundColor Yellow
+        Write-Host "The APK is at $apk" -ForegroundColor Yellow
+    } else {
+        if (-not (Test-Path $DestDir)) { New-Item -ItemType Directory -Force -Path $DestDir | Out-Null }
+        $destApk = Join-Path $DestDir "rabbithole-latest.apk"
+        Copy-Item $apk $destApk -Force
+        Write-Host "Copied APK to $destApk" -ForegroundColor Green
+    }
 }
