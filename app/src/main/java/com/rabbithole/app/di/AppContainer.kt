@@ -27,7 +27,7 @@ import java.util.concurrent.TimeUnit
 class AppContainer(context: Context) {
 
     private val userAgent =
-        "Rabbithole/0.1 (https://github.com/rabbithole-app; on-device Wikipedia reader)"
+        "Rabbithole/0.1 (https://github.com/mrconter1/RabbitHole; on-device Wikipedia reader)"
 
     val okHttp: OkHttpClient = OkHttpClient.Builder()
         .addInterceptor { chain ->
