@@ -31,6 +31,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
@@ -66,6 +68,7 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
@@ -78,7 +81,9 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.ui.unit.sp
 import com.rabbithole.app.data.local.Via
 import com.rabbithole.app.data.settings.DEFAULT_IDLE_TIMEOUT_SEC
+import com.rabbithole.app.data.settings.AppSettings
 import com.rabbithole.app.di.containerFactory
+import com.rabbithole.app.feature.morse.MorseService
 import com.rabbithole.app.di.rememberContainer
 import com.rabbithole.app.ui.common.ArticleThumb
 import com.rabbithole.app.ui.common.FloatingScrollbar
@@ -157,6 +162,31 @@ fun ArticleScreen(
     // Also pause the clock after the configured idle time (default 60s) with no
     // touch/scroll, so leaving the article open and unattended doesn't keep racking up
     // engaged time. Any activity resumes it.
+    val context = LocalContext.current
+    val appSettings by container.settingsRepository.settings
+        .collectAsStateWithLifecycle(initialValue = AppSettings())
+    val morse by MorseService.state.collectAsStateWithLifecycle()
+    var morseNote by remember { mutableStateOf<String?>(null) }
+    val articleTitle = state.content?.summary?.displayTitle ?: title
+    val morseHere = morse.playing && morse.title == articleTitle
+    fun toggleMorse() {
+        if (morseHere) { MorseService.stop(context); return }
+        controller.extractPlaybackText { text ->
+            if (text.isBlank()) {
+                morseNote = "No text to play after the introduction"
+            } else {
+                morseNote = null
+                MorseService.start(
+                    context, articleTitle, text,
+                    charWpm = appSettings.morseCharWpm,
+                    effectiveWpm = minOf(appSettings.morseEffectiveWpm, appSettings.morseCharWpm),
+                    toneHz = appSettings.morseToneHz,
+                    minutes = appSettings.morseSleepMin,
+                )
+            }
+        }
+    }
+
     val idleTimeoutFlow = remember { container.settingsRepository.settings.map { it.idleTimeoutSec } }
     val idleTimeoutSec by idleTimeoutFlow.collectAsStateWithLifecycle(initialValue = DEFAULT_IDLE_TIMEOUT_SEC)
     LaunchedEffect(activityTick, idleTimeoutSec) {
@@ -291,6 +321,43 @@ fun ArticleScreen(
                             enabled = state.sections.isNotEmpty(),
                         ) {
                             Icon(Icons.AutoMirrored.Rounded.Toc, contentDescription = "Contents")
+                        }
+                        IconButton(onClick = { toggleMorse() }, enabled = state.content != null) {
+                            Icon(
+                                if (morseHere) Icons.Rounded.Stop else Icons.Rounded.GraphicEq,
+                                contentDescription = if (morseHere) "Stop Morse" else "Play in Morse",
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Morse status above the pill: speed, place in the text and when it stops.
+            // No live region on purpose: TalkBack would speak each word over the tones.
+            val note = morseNote
+            if (morseHere || note != null) {
+                val stopsAt = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT)
+                    .format(java.util.Date(morse.endsAtMs))
+                Surface(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 80.dp, start = 16.dp, end = 16.dp),
+                    shape = MaterialTheme.shapes.large,
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    shadowElevation = 6.dp,
+                ) {
+                    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                        if (morseHere) {
+                            Text(
+                                morse.word,
+                                style = MaterialTheme.typography.titleLarge,
+                            )
+                            Text(
+                                "Morse ${morse.charWpm} wpm, word ${morse.wordIndex + 1} of ${morse.wordCount}, stops at $stopsAt",
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                        } else if (note != null) {
+                            Text(note, style = MaterialTheme.typography.labelLarge)
                         }
                     }
                 }

@@ -28,6 +28,11 @@ data class AppSettings(
     val debugMode: Boolean = false,
     /** Ordinal of feature.stats.CategoryVariant: how Stats arranges categories. */
     val categoryVariant: Int = 0,
+    /** Morse playback: letter speed, overall (Farnsworth) speed, tone and sleep timer. */
+    val morseCharWpm: Int = 25,
+    val morseEffectiveWpm: Int = 15,
+    val morseToneHz: Int = 600,
+    val morseSleepMin: Int = 30,
 )
 
 const val DEFAULT_IDLE_TIMEOUT_SEC = 60
@@ -45,6 +50,10 @@ class SettingsRepository(private val context: Context) {
         val idleTimeoutSec = intPreferencesKey("idle_timeout_sec")
         val debugMode = booleanPreferencesKey("debug_mode")
         val categoryVariant = intPreferencesKey("category_variant")
+        val morseCharWpm = intPreferencesKey("morse_char_wpm")
+        val morseEffectiveWpm = intPreferencesKey("morse_effective_wpm")
+        val morseToneHz = intPreferencesKey("morse_tone_hz")
+        val morseSleepMin = intPreferencesKey("morse_sleep_min")
     }
 
     val settings: Flow<AppSettings> = context.dataStore.data.map { p ->
@@ -59,6 +68,10 @@ class SettingsRepository(private val context: Context) {
             idleTimeoutSec = p[Keys.idleTimeoutSec] ?: DEFAULT_IDLE_TIMEOUT_SEC,
             debugMode = p[Keys.debugMode] ?: false,
             categoryVariant = p[Keys.categoryVariant] ?: 0,
+            morseCharWpm = p[Keys.morseCharWpm] ?: 25,
+            morseEffectiveWpm = p[Keys.morseEffectiveWpm] ?: 15,
+            morseToneHz = p[Keys.morseToneHz] ?: 600,
+            morseSleepMin = p[Keys.morseSleepMin] ?: 30,
         )
     }
 
@@ -71,5 +84,9 @@ class SettingsRepository(private val context: Context) {
     suspend fun setAvgWpm(v: Int) = context.dataStore.edit { it[Keys.avgWpm] = v }
     suspend fun setIdleTimeoutSec(v: Int) = context.dataStore.edit { it[Keys.idleTimeoutSec] = v }
     suspend fun setCategoryVariant(v: Int) = context.dataStore.edit { it[Keys.categoryVariant] = v }
+    suspend fun setMorseCharWpm(v: Int) = context.dataStore.edit { it[Keys.morseCharWpm] = v }
+    suspend fun setMorseEffectiveWpm(v: Int) = context.dataStore.edit { it[Keys.morseEffectiveWpm] = v }
+    suspend fun setMorseToneHz(v: Int) = context.dataStore.edit { it[Keys.morseToneHz] = v }
+    suspend fun setMorseSleepMin(v: Int) = context.dataStore.edit { it[Keys.morseSleepMin] = v }
     suspend fun setDebugMode(v: Boolean) = context.dataStore.edit { it[Keys.debugMode] = v }
 }

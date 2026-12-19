@@ -1,0 +1,242 @@
+package com.rabbithole.app.feature.morse
+
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioTrack
+import android.os.Build
+import android.os.IBinder
+import android.os.PowerManager
+import android.util.Log
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import java.text.DateFormat
+import java.util.Date
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.roundToInt
+import kotlin.math.sin
+
+/** What the article screen shows while Morse plays. */
+data class MorseState(
+    val playing: Boolean = false,
+    val title: String = "",
+    val word: String = "",
+    val wordIndex: Int = 0,
+    val wordCount: Int = 0,
+    val charWpm: Int = 0,
+    val endsAtMs: Long = 0,
+)
+
+/**
+ * Plays article text as Morse tones. A foreground media service, so it keeps playing
+ * with the screen off (the phone's app freezer stops ordinary background work), and it
+ * stops by itself at the sleep timer.
+ */
+class MorseService : Service() {
+
+    @Volatile private var stopRequested = false
+    private var worker: Thread? = null
+    private var wakeLock: PowerManager.WakeLock? = null
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            finish()
+            return START_NOT_STICKY
+        }
+        val text = pendingText ?: run { stopSelf(); return START_NOT_STICKY }
+        pendingText = null
+        val title = intent?.getStringExtra(EXTRA_TITLE).orEmpty()
+        val charWpm = intent?.getIntExtra(EXTRA_CHAR_WPM, 20) ?: 20
+        val effWpm = intent?.getIntExtra(EXTRA_EFF_WPM, charWpm) ?: charWpm
+        val toneHz = intent?.getIntExtra(EXTRA_TONE_HZ, 600) ?: 600
+        val minutes = intent?.getIntExtra(EXTRA_MINUTES, 15) ?: 15
+        val endsAt = System.currentTimeMillis() + minutes * 60_000L
+
+        startForegroundCompat(notification(title, endsAt))
+
+        // Replace any article already playing.
+        stopRequested = true
+        worker?.join(1_000)
+        stopRequested = false
+
+        wakeLock?.let { if (it.isHeld) it.release() }
+        wakeLock = getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "rabbithole:morse")
+            .apply { acquire(minutes * 60_000L + 60_000L) }
+
+        val words = MorseCode.words(text)
+        _state.value = MorseState(true, title, "", 0, words.size, charWpm, endsAt)
+        worker = Thread({ play(words, MorseCode.timing(charWpm, effWpm), toneHz, endsAt) }, "morse").apply { start() }
+        return START_NOT_STICKY
+    }
+
+    private fun play(words: List<String>, t: MorseCode.Timing, toneHz: Int, endsAt: Long) {
+        val rate = 22_050
+        val minBuf = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        val track = AudioTrack.Builder()
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .build(),
+            )
+            .setAudioFormat(
+                AudioFormat.Builder()
+                    .setSampleRate(rate)
+                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .build(),
+            )
+            .setBufferSizeInBytes(maxOf(minBuf, rate / 5 * 2)) // ~0.2 s, so Stop is quick
+            .setTransferMode(AudioTrack.MODE_STREAM)
+            .build()
+
+        val dit = tone(t.ditMs, toneHz, rate)
+        val dah = tone(3 * t.ditMs, toneHz, rate)
+        val silence = ShortArray(rate / 20) // 50 ms slices, so Stop is heard within a slice
+        fun gap(ms: Double) {
+            var left = (ms * rate / 1000).roundToInt()
+            while (left > 0 && !stopRequested) {
+                val n = minOf(left, silence.size)
+                track.write(silence, 0, n)
+                left -= n
+            }
+        }
+
+        try {
+            track.play()
+            gap(300.0)
+            for ((i, w) in words.withIndex()) {
+                if (stopRequested || System.currentTimeMillis() >= endsAt) break
+                _state.value = _state.value.copy(word = w, wordIndex = i)
+                for ((isTone, ms) in MorseCode.elements(w, t)) {
+                    if (stopRequested) break
+                    if (isTone) {
+                        val buf = if (ms > t.ditMs * 1.5) dah else dit
+                        track.write(buf, 0, buf.size)
+                    } else gap(ms)
+                }
+                gap(t.wordGapMs)
+            }
+            if (!stopRequested) gap(200.0) // let the last tone leave the buffer
+        } catch (e: Exception) {
+            Log.w(TAG, "playback failed", e)
+        } finally {
+            runCatching { track.pause(); track.flush() }
+            track.release()
+        }
+        if (!stopRequested) {
+            // Reached the end of the text or the sleep timer.
+            ContextCompat.getMainExecutor(this).execute { finish() }
+        }
+    }
+
+    /** A sine tone with 5 ms raised-cosine edges, so keying does not click. */
+    private fun tone(ms: Double, hz: Int, rate: Int): ShortArray {
+        val n = (ms * rate / 1000).roundToInt()
+        val ramp = minOf((0.005 * rate).toInt(), n / 2)
+        return ShortArray(n) { i ->
+            val env = when {
+                i < ramp -> 0.5 * (1 - cos(PI * i / ramp))
+                i >= n - ramp -> 0.5 * (1 - cos(PI * (n - 1 - i) / ramp))
+                else -> 1.0
+            }
+            (sin(2 * PI * hz * i / rate) * env * 0.6 * Short.MAX_VALUE).toInt().toShort()
+        }
+    }
+
+    private fun finish() {
+        stopRequested = true
+        _state.value = MorseState()
+        wakeLock?.let { if (it.isHeld) it.release() }
+        wakeLock = null
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    override fun onDestroy() {
+        stopRequested = true
+        _state.value = MorseState()
+        wakeLock?.let { if (it.isHeld) it.release() }
+        super.onDestroy()
+    }
+
+    private fun startForegroundCompat(n: android.app.Notification) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(NOTIFICATION_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+        } else {
+            startForeground(NOTIFICATION_ID, n)
+        }
+    }
+
+    private fun notification(title: String, endsAt: Long): android.app.Notification {
+        val manager = getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannel(
+            NotificationChannel(CHANNEL, "Morse playback", NotificationManager.IMPORTANCE_LOW),
+        )
+        val stop = PendingIntent.getService(
+            this, 0,
+            Intent(this, MorseService::class.java).setAction(ACTION_STOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val at = DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(endsAt))
+        return NotificationCompat.Builder(this, CHANNEL)
+            .setSmallIcon(android.R.drawable.ic_media_play)
+            .setContentTitle("Morse: $title")
+            .setContentText("Stops at $at")
+            .setOngoing(true)
+            .addAction(android.R.drawable.ic_media_pause, "Stop", stop)
+            .build()
+    }
+
+    companion object {
+        private const val TAG = "MorseService"
+        private const val CHANNEL = "morse"
+        private const val NOTIFICATION_ID = 4201
+        private const val ACTION_PLAY = "play"
+        private const val ACTION_STOP = "stop"
+        private const val EXTRA_TITLE = "title"
+        private const val EXTRA_CHAR_WPM = "charWpm"
+        private const val EXTRA_EFF_WPM = "effWpm"
+        private const val EXTRA_TONE_HZ = "toneHz"
+        private const val EXTRA_MINUTES = "minutes"
+
+        /** Article text can exceed the Intent size limit, so it is handed over here. */
+        @Volatile private var pendingText: String? = null
+
+        private val _state = MutableStateFlow(MorseState())
+        val state: StateFlow<MorseState> = _state.asStateFlow()
+
+        fun start(
+            context: Context, title: String, text: String,
+            charWpm: Int, effectiveWpm: Int, toneHz: Int, minutes: Int,
+        ) {
+            pendingText = text
+            val i = Intent(context, MorseService::class.java)
+                .setAction(ACTION_PLAY)
+                .putExtra(EXTRA_TITLE, title)
+                .putExtra(EXTRA_CHAR_WPM, charWpm)
+                .putExtra(EXTRA_EFF_WPM, effectiveWpm)
+                .putExtra(EXTRA_TONE_HZ, toneHz)
+                .putExtra(EXTRA_MINUTES, minutes)
+            ContextCompat.startForegroundService(context, i)
+        }
+
+        fun stop(context: Context) {
+            if (!_state.value.playing) return
+            context.startService(Intent(context, MorseService::class.java).setAction(ACTION_STOP))
+        }
+    }
+}

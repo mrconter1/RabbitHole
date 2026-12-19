@@ -44,6 +44,20 @@ class ArticleWebViewController {
         )
     }
 
+    /**
+     * The article text as shown, for Morse playback: paragraphs, list items, headings and
+     * quotes that are visible (no hidden rows, footnote marks, tables or captions). It
+     * starts after the introduction, or at the first block on screen when the reader has
+     * scrolled further, and ends before References / See also and the like.
+     */
+    fun extractPlaybackText(onText: (String) -> Unit) {
+        val wv = webView ?: return onText("")
+        wv.evaluateJavascript(PLAYBACK_TEXT_JS) { result ->
+            val text = runCatching { JSONArray("[$result]").getString(0) }.getOrDefault("")
+            onText(text)
+        }
+    }
+
     fun find(query: String) {
         if (query.isBlank()) webView?.clearMatches() else webView?.findAllAsync(query)
     }
@@ -224,6 +238,41 @@ private fun extractWikiTitle(uri: Uri): String? {
     if (decoded.contains(':')) return null
     return decoded
 }
+
+private const val PLAYBACK_TEXT_JS = """
+(function(){
+  try {
+    var sel = 'p, li, h2, h3, blockquote, figure, table';
+    var cand = document.querySelectorAll(sel);
+    var blocks = [];
+    for (var i = 0; i < cand.length; i++) {
+      var el = cand[i];
+      if (el.parentElement && el.parentElement.closest && el.parentElement.closest(sel)) continue;
+      if (!el.offsetHeight) continue;
+      if (el.closest && el.closest('.infobox, .sidebar, .navbox, .hatnote, .reflist, .references, .gallery')) continue;
+      blocks.push(el);
+    }
+    var STOP = /^(references|see also|notes|external links|further reading|bibliography|sources|citations|footnotes|referenser|se även|noter|källor|externa länkar|vidare läsning|litteratur)$/i;
+    var introEnd = blocks.length, firstOnScreen = 0, h = window.innerHeight;
+    for (var j = 0; j < blocks.length; j++) {
+      if (blocks[j].tagName === 'H2') { introEnd = j; break; }
+    }
+    if (introEnd === blocks.length) introEnd = 0; // no sections: play it all
+    for (var k = 0; k < blocks.length; k++) {
+      if (blocks[k].getBoundingClientRect().bottom > 0) { firstOnScreen = k; break; }
+    }
+    var out = [];
+    for (var m = Math.max(introEnd, firstOnScreen); m < blocks.length; m++) {
+      var b = blocks[m], tag = b.tagName;
+      if (tag === 'FIGURE' || tag === 'TABLE') continue;
+      var t = (b.innerText || '').replace(/\s+/g, ' ').trim();
+      if (tag === 'H2' && STOP.test(t)) break;
+      if (t) out.push(t);
+    }
+    return out.join(' ');
+  } catch (e) { return ''; }
+})()
+"""
 
 private const val INJECT_JS = """
 (function(){
