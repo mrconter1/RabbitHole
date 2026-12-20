@@ -58,11 +58,10 @@ class MorseService : Service() {
         val text = pendingText ?: run { stopSelf(); return START_NOT_STICKY }
         pendingText = null
         val title = intent?.getStringExtra(EXTRA_TITLE).orEmpty()
-        val charWpm = intent?.getIntExtra(EXTRA_CHAR_WPM, 20) ?: 20
-        val effWpm = intent?.getIntExtra(EXTRA_EFF_WPM, charWpm) ?: charWpm
-        val toneHz = intent?.getIntExtra(EXTRA_TONE_HZ, 600) ?: 600
-        val minutes = intent?.getIntExtra(EXTRA_MINUTES, 15) ?: 15
-        val endsAt = System.currentTimeMillis() + minutes * 60_000L
+        val cfg = config
+        val startedAt = System.currentTimeMillis()
+        val endsAt = startedAt + cfg.minutes * 60_000L
+        this.title = title
 
         startForegroundCompat(notification(title, endsAt))
 
@@ -74,16 +73,18 @@ class MorseService : Service() {
         wakeLock?.let { if (it.isHeld) it.release() }
         wakeLock = getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "rabbithole:morse")
-            .apply { acquire(minutes * 60_000L + 60_000L) }
+            .apply { acquire(MAX_MINUTES * 60_000L + 60_000L) } // the timer can be raised while playing
 
         val words = MorseCode.indexedWords(text)
         val total = (words.lastOrNull()?.first ?: -1) + 1
-        _state.value = MorseState(true, title, "", -1, total, charWpm, endsAt)
-        worker = Thread({ play(words, MorseCode.timing(charWpm, effWpm), toneHz, endsAt) }, "morse").apply { start() }
+        _state.value = MorseState(true, title, "", -1, total, cfg.charWpm, endsAt)
+        worker = Thread({ play(words, startedAt) }, "morse").apply { start() }
         return START_NOT_STICKY
     }
 
-    private fun play(words: List<Pair<Int, String>>, t: MorseCode.Timing, toneHz: Int, endsAt: Long) {
+    private var title = ""
+
+    private fun play(words: List<Pair<Int, String>>, startedAt: Long) {
         val rate = 22_050
         val minBuf = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
         val track = AudioTrack.Builder()
@@ -104,8 +105,12 @@ class MorseService : Service() {
             .setTransferMode(AudioTrack.MODE_STREAM)
             .build()
 
-        val dit = tone(t.ditMs, toneHz, rate)
-        val dah = tone(3 * t.ditMs, toneHz, rate)
+        // Settings can change while playing; they are picked up at the next word.
+        var used = config
+        var t = MorseCode.timing(used.charWpm, used.effectiveWpm)
+        var dit = tone(t.ditMs, used.toneHz, rate)
+        var dah = tone(3 * t.ditMs, used.toneHz, rate)
+        var endsAt = startedAt + used.minutes * 60_000L
         val silence = ShortArray(rate / 20) // 50 ms slices, so Stop is heard within a slice
         fun gap(ms: Double) {
             var left = (ms * rate / 1000).roundToInt()
@@ -120,6 +125,23 @@ class MorseService : Service() {
             track.play()
             gap(300.0)
             for ((i, w) in words) {
+                val now = config
+                if (now != used) {
+                    if (now.charWpm != used.charWpm || now.effectiveWpm != used.effectiveWpm || now.toneHz != used.toneHz) {
+                        t = MorseCode.timing(now.charWpm, now.effectiveWpm)
+                        dit = tone(t.ditMs, now.toneHz, rate)
+                        dah = tone(3 * t.ditMs, now.toneHz, rate)
+                    }
+                    if (now.minutes != used.minutes) {
+                        endsAt = startedAt + now.minutes * 60_000L
+                        runCatching {
+                            getSystemService(NotificationManager::class.java)
+                                .notify(NOTIFICATION_ID, notification(title, endsAt))
+                        }
+                    }
+                    used = now
+                    _state.value = _state.value.copy(charWpm = now.charWpm, endsAtMs = endsAt)
+                }
                 if (stopRequested || System.currentTimeMillis() >= endsAt) break
                 _state.value = _state.value.copy(word = w, wordIndex = i)
                 for ((isTone, ms) in MorseCode.elements(w, t)) {
@@ -209,10 +231,16 @@ class MorseService : Service() {
         private const val ACTION_PLAY = "play"
         private const val ACTION_STOP = "stop"
         private const val EXTRA_TITLE = "title"
-        private const val EXTRA_CHAR_WPM = "charWpm"
-        private const val EXTRA_EFF_WPM = "effWpm"
-        private const val EXTRA_TONE_HZ = "toneHz"
-        private const val EXTRA_MINUTES = "minutes"
+        const val MAX_MINUTES = 120
+
+        data class Config(val charWpm: Int, val effectiveWpm: Int, val toneHz: Int, val minutes: Int)
+
+        @Volatile private var config = Config(25, 15, 600, 30)
+
+        /** New speed, tone or timer; a playing article picks it up at its next word. */
+        fun update(charWpm: Int, effectiveWpm: Int, toneHz: Int, minutes: Int) {
+            config = Config(charWpm, minOf(effectiveWpm, charWpm), toneHz, minutes.coerceIn(1, MAX_MINUTES))
+        }
 
         /** Article text can exceed the Intent size limit, so it is handed over here. */
         @Volatile private var pendingText: String? = null
@@ -225,13 +253,10 @@ class MorseService : Service() {
             charWpm: Int, effectiveWpm: Int, toneHz: Int, minutes: Int,
         ) {
             pendingText = text
+            update(charWpm, effectiveWpm, toneHz, minutes)
             val i = Intent(context, MorseService::class.java)
                 .setAction(ACTION_PLAY)
                 .putExtra(EXTRA_TITLE, title)
-                .putExtra(EXTRA_CHAR_WPM, charWpm)
-                .putExtra(EXTRA_EFF_WPM, effectiveWpm)
-                .putExtra(EXTRA_TONE_HZ, toneHz)
-                .putExtra(EXTRA_MINUTES, minutes)
             ContextCompat.startForegroundService(context, i)
         }
 

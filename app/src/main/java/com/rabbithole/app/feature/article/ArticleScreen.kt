@@ -27,6 +27,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
@@ -39,6 +41,7 @@ import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.PauseCircle
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.automirrored.rounded.Toc
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -84,6 +87,7 @@ import com.rabbithole.app.data.settings.DEFAULT_IDLE_TIMEOUT_SEC
 import com.rabbithole.app.data.settings.AppSettings
 import com.rabbithole.app.di.containerFactory
 import com.rabbithole.app.feature.morse.MorseService
+import com.rabbithole.app.feature.morse.MorseSettingsControls
 import com.rabbithole.app.di.rememberContainer
 import com.rabbithole.app.ui.common.ArticleThumb
 import com.rabbithole.app.ui.common.FloatingScrollbar
@@ -184,6 +188,19 @@ fun ArticleScreen(
                     minutes = appSettings.morseSleepMin,
                 )
             }
+        }
+    }
+
+    var showMorseSettings by remember { mutableStateOf(false) }
+    val settingsScope = rememberCoroutineScope()
+    // Settings changed anywhere (the dialog below or Settings) reach a playing article
+    // at its next word.
+    LaunchedEffect(appSettings.morseCharWpm, appSettings.morseEffectiveWpm, appSettings.morseToneHz, appSettings.morseSleepMin) {
+        if (morse.playing) {
+            MorseService.update(
+                appSettings.morseCharWpm, appSettings.morseEffectiveWpm,
+                appSettings.morseToneHz, appSettings.morseSleepMin,
+            )
         }
     }
 
@@ -344,6 +361,7 @@ fun ArticleScreen(
                 val stopsAt = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT)
                     .format(java.util.Date(morse.endsAtMs))
                 Surface(
+                    onClick = { showMorseSettings = true },
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .padding(bottom = 80.dp, start = 16.dp, end = 16.dp),
@@ -360,6 +378,11 @@ fun ArticleScreen(
                             Text(
                                 "Morse ${morse.charWpm} wpm, word ${morse.wordIndex + 1} of ${morse.wordCount}, stops at $stopsAt",
                                 style = MaterialTheme.typography.labelLarge,
+                            )
+                            Text(
+                                "Tap for speed and timer",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.7f),
                             )
                         } else if (note != null) {
                             Text(note, style = MaterialTheme.typography.labelLarge)
@@ -492,6 +515,33 @@ fun ArticleScreen(
             }
         }
         }
+    }
+
+    if (showMorseSettings) {
+        val repo = container.settingsRepository
+        AlertDialog(
+            onDismissRequest = { showMorseSettings = false },
+            title = { Text("Morse playback") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    MorseSettingsControls(
+                        appSettings,
+                        setCharWpm = { settingsScope.launch { repo.setMorseCharWpm(it) } },
+                        setEffectiveWpm = { settingsScope.launch { repo.setMorseEffectiveWpm(it) } },
+                        setToneHz = { settingsScope.launch { repo.setMorseToneHz(it) } },
+                        setSleepMin = { settingsScope.launch { repo.setMorseSleepMin(it) } },
+                        horizontalPadding = 0,
+                    )
+                }
+            },
+            confirmButton = { TextButton(onClick = { showMorseSettings = false }) { Text("Done") } },
+            dismissButton = {
+                TextButton(onClick = {
+                    MorseService.stop(context)
+                    showMorseSettings = false
+                }) { Text("Stop Morse") }
+            },
+        )
     }
 
     // Contents panel sliding in from the right

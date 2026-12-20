@@ -33,7 +33,7 @@ import com.rabbithole.app.di.rememberContainer
 import com.rabbithole.app.ui.common.FloatingScrollbar
 import com.rabbithole.app.ui.common.LanguagePickerDialog
 import com.rabbithole.app.ui.common.languageName
-import kotlin.math.roundToInt
+import com.rabbithole.app.feature.morse.MorseSettingsControls
 
 @Composable
 fun SettingsScreen() {
@@ -91,27 +91,13 @@ fun SettingsScreen() {
         }
 
         SettingGroup("Morse playback") {
-            SliderRow(
-                "Letter speed (${s.morseCharWpm} wpm)",
-                s.morseCharWpm.toFloat(), 5f..40f,
-                steps = 34,
-            ) { vm.setMorseCharWpm(it.roundToInt()) }
-            val eff = minOf(s.morseEffectiveWpm, s.morseCharWpm)
-            SliderRow(
-                "Overall speed ($eff wpm, wider gaps between letters and words)",
-                eff.toFloat(), 3f..40f,
-                steps = 36,
-            ) { vm.setMorseEffectiveWpm(it.roundToInt()) }
-            SliderRow(
-                "Tone (${s.morseToneHz} Hz)",
-                s.morseToneHz.toFloat(), 400f..1000f,
-                steps = 11, // 50 Hz steps
-            ) { vm.setMorseToneHz((it / 50).roundToInt() * 50) }
-            SliderRow(
-                "Stop playing after ${s.morseSleepMin} min",
-                s.morseSleepMin.toFloat(), 5f..120f,
-                steps = 22, // 5 min steps
-            ) { vm.setMorseSleepMin((it / 5).roundToInt() * 5) }
+            MorseSettingsControls(
+                s,
+                setCharWpm = { vm.setMorseCharWpm(it) },
+                setEffectiveWpm = { vm.setMorseEffectiveWpm(it) },
+                setToneHz = { vm.setMorseToneHz(it) },
+                setSleepMin = { vm.setMorseSleepMin(it) },
+            )
         }
 
         SettingGroup("Data") {
