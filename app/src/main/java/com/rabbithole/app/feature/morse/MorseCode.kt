@@ -43,10 +43,17 @@ object MorseCode {
     }
 
     /** Words of playable characters, in order; characters without a code are dropped. */
-    fun words(text: String): List<String> =
-        text.split(Regex("\\s+")).mapNotNull { raw ->
+    fun words(text: String): List<String> = indexedWords(text).map { it.second }
+
+    /**
+     * Like [words], but each word keeps its position among the space-separated words of
+     * [text], so the page can highlight the word being played even when words without
+     * any code (a lone symbol) are skipped.
+     */
+    fun indexedWords(text: String): List<Pair<Int, String>> =
+        text.split(Regex("\\s+")).withIndex().mapNotNull { (i, raw) ->
             val w = buildString { raw.forEach { c -> normalizeChar(c)?.let(::append) } }
-            w.ifEmpty { null }
+            if (w.isEmpty()) null else i to w
         }
 
     /** Durations in milliseconds. A gap between the elements of one letter is one dit. */

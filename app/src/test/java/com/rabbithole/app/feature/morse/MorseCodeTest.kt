@@ -18,6 +18,11 @@ class MorseCodeTest {
         assertEquals(listOf("A-B", "\"X\"", "IT'S"), MorseCode.words("a–b “x” it’s"))
     }
 
+    @Test fun indexedWordsKeepTheirPlaceOnThePage() {
+        // The page highlights word i of the text it gave; a skipped "©" must not shift it.
+        assertEquals(listOf(0 to "A", 2 to "B"), MorseCode.indexedWords("a © b"))
+    }
+
     @Test fun standardTimingAtTwentyWpm() {
         val t = MorseCode.timing(20, 20)
         assertEquals(60.0, t.ditMs, 1e-9)

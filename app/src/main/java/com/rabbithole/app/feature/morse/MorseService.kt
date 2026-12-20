@@ -76,13 +76,14 @@ class MorseService : Service() {
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "rabbithole:morse")
             .apply { acquire(minutes * 60_000L + 60_000L) }
 
-        val words = MorseCode.words(text)
-        _state.value = MorseState(true, title, "", 0, words.size, charWpm, endsAt)
+        val words = MorseCode.indexedWords(text)
+        val total = (words.lastOrNull()?.first ?: -1) + 1
+        _state.value = MorseState(true, title, "", -1, total, charWpm, endsAt)
         worker = Thread({ play(words, MorseCode.timing(charWpm, effWpm), toneHz, endsAt) }, "morse").apply { start() }
         return START_NOT_STICKY
     }
 
-    private fun play(words: List<String>, t: MorseCode.Timing, toneHz: Int, endsAt: Long) {
+    private fun play(words: List<Pair<Int, String>>, t: MorseCode.Timing, toneHz: Int, endsAt: Long) {
         val rate = 22_050
         val minBuf = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
         val track = AudioTrack.Builder()
@@ -118,7 +119,7 @@ class MorseService : Service() {
         try {
             track.play()
             gap(300.0)
-            for ((i, w) in words.withIndex()) {
+            for ((i, w) in words) {
                 if (stopRequested || System.currentTimeMillis() >= endsAt) break
                 _state.value = _state.value.copy(word = w, wordIndex = i)
                 for ((isTone, ms) in MorseCode.elements(w, t)) {

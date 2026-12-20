@@ -187,6 +187,11 @@ fun ArticleScreen(
         }
     }
 
+    // Mark the word being played in the article (cleared when playback stops).
+    LaunchedEffect(morseHere, morse.wordIndex) {
+        controller.highlightPlaybackWord(if (morseHere) morse.wordIndex else -1)
+    }
+
     val idleTimeoutFlow = remember { container.settingsRepository.settings.map { it.idleTimeoutSec } }
     val idleTimeoutSec by idleTimeoutFlow.collectAsStateWithLifecycle(initialValue = DEFAULT_IDLE_TIMEOUT_SEC)
     LaunchedEffect(activityTick, idleTimeoutSec) {
