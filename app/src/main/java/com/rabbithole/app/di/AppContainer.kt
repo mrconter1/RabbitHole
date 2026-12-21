@@ -5,8 +5,12 @@ import com.rabbithole.app.data.ArticleTextStore
 import com.rabbithole.app.data.EventLog
 import com.rabbithole.app.data.ImageCache
 import com.rabbithole.app.data.LegacyEdgeClassifier
+import com.rabbithole.app.data.LengthRepairer
+import com.rabbithole.app.data.ReadingList
 import com.rabbithole.app.data.ReadingRepository
 import com.rabbithole.app.data.Recommender
+import com.rabbithole.app.data.recs.PickTaps
+import com.rabbithole.app.data.recs.PicksJobs
 import com.rabbithole.app.data.TopicFetcher
 import com.rabbithole.app.data.local.RabbitDatabase
 import com.rabbithole.app.data.remote.WikipediaRepository
@@ -71,11 +75,20 @@ class AppContainer(context: Context) {
 
     val topicFetcher: TopicFetcher = TopicFetcher(eventLog, readingRepository, wikiRepository)
 
+    val readingList: ReadingList = ReadingList(eventLog)
+
     /** Every opened article's text, kept forever (newest version only). */
     val articleTextStore: ArticleTextStore = ArticleTextStore(context)
 
+    val pickTaps: PickTaps = PickTaps(eventLog, readingList)
+
+    val lengthRepairer: LengthRepairer = LengthRepairer(eventLog, readingRepository, articleTextStore, wikiRepository)
+
     /** LLM reading suggestions from the whole read history. */
-    val recommender: Recommender = Recommender(context, okHttp, readingRepository, eventLog, wikiRepository)
+    val recommender: Recommender = Recommender(context, okHttp, readingRepository, eventLog, wikiRepository, topicFetcher)
+
+    /** Runs the recommender as a background job, so it survives leaving the app. */
+    val picksJobs: PicksJobs = PicksJobs(context)
 
     /** Article images, kept for 30 days. */
     val imageCache: ImageCache = ImageCache(context, okHttp)

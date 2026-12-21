@@ -33,6 +33,7 @@ import com.rabbithole.app.di.rememberContainer
 import com.rabbithole.app.ui.common.FloatingScrollbar
 import com.rabbithole.app.ui.common.LanguagePickerDialog
 import com.rabbithole.app.ui.common.languageName
+import com.rabbithole.app.feature.morse.MorseSettingsControls
 
 @Composable
 fun SettingsScreen() {
@@ -87,6 +88,16 @@ fun SettingsScreen() {
                 s.idleTimeoutSec.toFloat(), 15f..300f,
                 steps = 18, // 15 s increments
             ) { vm.setIdleTimeoutSec(it.toInt()) }
+        }
+
+        SettingGroup("Morse playback") {
+            MorseSettingsControls(
+                s,
+                setCharWpm = { vm.setMorseCharWpm(it) },
+                setEffectiveWpm = { vm.setMorseEffectiveWpm(it) },
+                setToneHz = { vm.setMorseToneHz(it) },
+                setSleepMin = { vm.setMorseSleepMin(it) },
+            )
         }
 
         SettingGroup("Data") {

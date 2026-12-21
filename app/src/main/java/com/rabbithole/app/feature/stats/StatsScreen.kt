@@ -1,5 +1,9 @@
 package com.rabbithole.app.feature.stats
 
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -61,7 +65,24 @@ fun StatsScreen(
     Column(
         Modifier.fillMaxWidth().verticalScroll(scrollState).padding(bottom = 32.dp),
     ) {
-        Text("Your reading", style = MaterialTheme.typography.headlineLarge, modifier = Modifier.padding(16.dp))
+        Text("Your reading", style = MaterialTheme.typography.headlineLarge, modifier = Modifier.padding(16.dp).semantics { heading() })
+
+        if (s.insights.lines.isNotEmpty()) {
+            Text(s.insights.title, style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier.padding(start = 16.dp, bottom = 4.dp).semantics { heading() })
+            s.insights.lines.forEach { line ->
+                Text(
+                    line.text,
+                    style = MaterialTheme.typography.bodyLarge,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(line.articleId?.let { id -> Modifier.clickable { onOpenDetail(id) } } ?: Modifier)
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                )
+            }
+            Text("All time", style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 8.dp).semantics { heading() })
+        }
 
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), Arrangement.spacedBy(12.dp)) {
             StatCard("Minutes read", String.format("%.0f", s.totalMinutes), Modifier.weight(1f), highlight = true)
@@ -78,7 +99,7 @@ fun StatsScreen(
 
         if (s.records.isNotEmpty()) {
             Text("Records", style = MaterialTheme.typography.titleLarge,
-                modifier = Modifier.padding(start = 16.dp, top = 24.dp, bottom = 4.dp))
+                modifier = Modifier.padding(start = 16.dp, top = 24.dp, bottom = 4.dp).semantics { heading() })
             s.records.forEach { r ->
                 RecordRow(r, onClick = when {
                     r.opensTopRead -> onOpenTopRead
@@ -90,12 +111,12 @@ fun StatsScreen(
         }
 
         Text("This week", style = MaterialTheme.typography.titleLarge,
-            modifier = Modifier.padding(start = 16.dp, top = 24.dp, bottom = 8.dp))
+            modifier = Modifier.padding(start = 16.dp, top = 24.dp, bottom = 8.dp).semantics { heading() })
         WeeklyChart(s)
 
         if (s.groups.isNotEmpty()) {
             Text("Categories", style = MaterialTheme.typography.titleLarge,
-                modifier = Modifier.padding(start = 16.dp, top = 24.dp, bottom = 6.dp))
+                modifier = Modifier.padding(start = 16.dp, top = 24.dp, bottom = 6.dp).semantics { heading() })
             // Variant switch, to compare ways of arranging the two levels.
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
                 CategoryVariant.entries.forEachIndexed { i, v ->
@@ -239,7 +260,7 @@ private fun WeeklyChart(s: StatsUi) {
         verticalAlignment = Alignment.Bottom,
     ) {
         s.weekly.forEach { day ->
-            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(Modifier.weight(1f).clearAndSetSemantics { contentDescription = "${day.label}, ${day.minutes.roundToInt()} minutes" }, horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
                     if (day.minutes >= 1) String.format("%.0f", day.minutes) else "",
                     style = MaterialTheme.typography.labelMedium,

@@ -27,16 +27,21 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.PauseCircle
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.automirrored.rounded.Toc
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -66,6 +71,7 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
@@ -78,7 +84,10 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.ui.unit.sp
 import com.rabbithole.app.data.local.Via
 import com.rabbithole.app.data.settings.DEFAULT_IDLE_TIMEOUT_SEC
+import com.rabbithole.app.data.settings.AppSettings
 import com.rabbithole.app.di.containerFactory
+import com.rabbithole.app.feature.morse.MorseService
+import com.rabbithole.app.feature.morse.MorseSettingsControls
 import com.rabbithole.app.di.rememberContainer
 import com.rabbithole.app.ui.common.ArticleThumb
 import com.rabbithole.app.ui.common.FloatingScrollbar
@@ -109,7 +118,7 @@ fun ArticleScreen(
             ArticleViewModel(
                 lang, title, fromId, via,
                 it.wikiRepository, it.readingRepository, it.settingsRepository, it.eventLog,
-                it.articleTextStore,
+                it.articleTextStore, it.readingList,
             )
         },
     )
@@ -132,7 +141,11 @@ fun ArticleScreen(
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_RESUME -> vm.onScreenResumed("lifecycle")
+                Lifecycle.Event.ON_RESUME -> {
+                    vm.onScreenResumed("lifecycle")
+                    // Restart the idle timer too, or a return without a touch would run unchecked.
+                    activityTick++
+                }
                 Lifecycle.Event.ON_PAUSE -> vm.onScreenPaused("lifecycle")
                 else -> {}
             }
@@ -153,9 +166,53 @@ fun ArticleScreen(
     // Also pause the clock after the configured idle time (default 60s) with no
     // touch/scroll, so leaving the article open and unattended doesn't keep racking up
     // engaged time. Any activity resumes it.
+    val context = LocalContext.current
+    val appSettings by container.settingsRepository.settings
+        .collectAsStateWithLifecycle(initialValue = AppSettings())
+    val morse by MorseService.state.collectAsStateWithLifecycle()
+    var morseNote by remember { mutableStateOf<String?>(null) }
+    val articleTitle = state.content?.summary?.displayTitle ?: title
+    val morseHere = morse.playing && morse.title == articleTitle
+    fun toggleMorse() {
+        if (morseHere) { MorseService.stop(context); return }
+        controller.extractPlaybackText { text ->
+            if (text.isBlank()) {
+                morseNote = "No text to play after the introduction"
+            } else {
+                morseNote = null
+                MorseService.start(
+                    context, articleTitle, text,
+                    charWpm = appSettings.morseCharWpm,
+                    effectiveWpm = minOf(appSettings.morseEffectiveWpm, appSettings.morseCharWpm),
+                    toneHz = appSettings.morseToneHz,
+                    minutes = appSettings.morseSleepMin,
+                )
+            }
+        }
+    }
+
+    var showMorseSettings by remember { mutableStateOf(false) }
+    val settingsScope = rememberCoroutineScope()
+    // Settings changed anywhere (the dialog below or Settings) reach a playing article
+    // at its next word.
+    LaunchedEffect(appSettings.morseCharWpm, appSettings.morseEffectiveWpm, appSettings.morseToneHz, appSettings.morseSleepMin) {
+        if (morse.playing) {
+            MorseService.update(
+                appSettings.morseCharWpm, appSettings.morseEffectiveWpm,
+                appSettings.morseToneHz, appSettings.morseSleepMin,
+            )
+        }
+    }
+
+    // Mark the word being played in the article (cleared when playback stops).
+    LaunchedEffect(morseHere, morse.wordIndex) {
+        controller.highlightPlaybackWord(if (morseHere) morse.wordIndex else -1)
+    }
+
     val idleTimeoutFlow = remember { container.settingsRepository.settings.map { it.idleTimeoutSec } }
     val idleTimeoutSec by idleTimeoutFlow.collectAsStateWithLifecycle(initialValue = DEFAULT_IDLE_TIMEOUT_SEC)
     LaunchedEffect(activityTick, idleTimeoutSec) {
+        vm.setIdleTimeoutSec(idleTimeoutSec)
         vm.onScreenResumed("activity")
         idlePaused = false
         delay(idleTimeoutSec * 1_000L)
@@ -266,6 +323,25 @@ fun ArticleScreen(
                 )
             }
 
+            // Started well before the furthest point reached: offer to go there.
+            state.furthest?.takeIf { state.content != null }?.let { far ->
+                Surface(
+                    modifier = Modifier.align(Alignment.TopCenter).padding(top = 12.dp),
+                    shape = MaterialTheme.shapes.extraLarge,
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    shadowElevation = 6.dp,
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = { controller.scrollToProgress(far); vm.dismissFurthest() }) {
+                            Text("Go to your furthest point, ${(far * 100).roundToInt()} percent")
+                        }
+                        IconButton(onClick = { vm.dismissFurthest() }) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Stay here")
+                        }
+                    }
+                }
+            }
+
             // Floating action pill: find-in-article + contents.
             if (!showFind && !state.loading) {
                 Surface(
@@ -286,6 +362,49 @@ fun ArticleScreen(
                             enabled = state.sections.isNotEmpty(),
                         ) {
                             Icon(Icons.AutoMirrored.Rounded.Toc, contentDescription = "Contents")
+                        }
+                        IconButton(onClick = { toggleMorse() }, enabled = state.content != null) {
+                            Icon(
+                                if (morseHere) Icons.Rounded.Stop else Icons.Rounded.GraphicEq,
+                                contentDescription = if (morseHere) "Stop Morse" else "Play in Morse",
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Morse status above the pill: speed, place in the text and when it stops.
+            // No live region on purpose: TalkBack would speak each word over the tones.
+            val note = morseNote
+            if (morseHere || note != null) {
+                val stopsAt = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT)
+                    .format(java.util.Date(morse.endsAtMs))
+                Surface(
+                    onClick = { showMorseSettings = true },
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 80.dp, start = 16.dp, end = 16.dp),
+                    shape = MaterialTheme.shapes.large,
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    shadowElevation = 6.dp,
+                ) {
+                    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                        if (morseHere) {
+                            Text(
+                                morse.word,
+                                style = MaterialTheme.typography.titleLarge,
+                            )
+                            Text(
+                                "Morse ${morse.charWpm} wpm, word ${morse.wordIndex + 1} of ${morse.wordCount}, stops at $stopsAt",
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                            Text(
+                                "Tap for speed and timer",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.7f),
+                            )
+                        } else if (note != null) {
+                            Text(note, style = MaterialTheme.typography.labelLarge)
                         }
                     }
                 }
@@ -361,6 +480,7 @@ fun ArticleScreen(
                             Spacer(Modifier.weight(1f))
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                                 TextButton(onClick = { vm.dismissPreview() }) { Text("Close") }
+                                TextButton(onClick = { vm.savePreview() }) { Text("Save") }
                                 Button(onClick = {
                                     val t = preview.title
                                     vm.dismissPreview()
@@ -415,6 +535,33 @@ fun ArticleScreen(
             }
         }
         }
+    }
+
+    if (showMorseSettings) {
+        val repo = container.settingsRepository
+        AlertDialog(
+            onDismissRequest = { showMorseSettings = false },
+            title = { Text("Morse playback") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    MorseSettingsControls(
+                        appSettings,
+                        setCharWpm = { settingsScope.launch { repo.setMorseCharWpm(it) } },
+                        setEffectiveWpm = { settingsScope.launch { repo.setMorseEffectiveWpm(it) } },
+                        setToneHz = { settingsScope.launch { repo.setMorseToneHz(it) } },
+                        setSleepMin = { settingsScope.launch { repo.setMorseSleepMin(it) } },
+                        horizontalPadding = 0,
+                    )
+                }
+            },
+            confirmButton = { TextButton(onClick = { showMorseSettings = false }) { Text("Done") } },
+            dismissButton = {
+                TextButton(onClick = {
+                    MorseService.stop(context)
+                    showMorseSettings = false
+                }) { Text("Stop Morse") }
+            },
+        )
     }
 
     // Contents panel sliding in from the right

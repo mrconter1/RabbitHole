@@ -44,6 +44,28 @@ class ArticleWebViewController {
         )
     }
 
+    /**
+     * The article text as shown, for Morse playback: paragraphs, list items, headings and
+     * quotes that are visible (no hidden rows, footnote marks, tables or captions). It
+     * starts after the introduction, or at the first block on screen when the reader has
+     * scrolled further, and ends before References / See also and the like.
+     *
+     * The text is the page's words joined by single spaces; the page keeps where each
+     * word is, so [highlightPlaybackWord] can mark word i of this text.
+     */
+    fun extractPlaybackText(onText: (String) -> Unit) {
+        val wv = webView ?: return onText("")
+        wv.evaluateJavascript(PLAYBACK_TEXT_JS) { result ->
+            val text = runCatching { JSONArray("[$result]").getString(0) }.getOrDefault("")
+            onText(text)
+        }
+    }
+
+    /** Marks word [index] of the last extracted text and scrolls it into view; -1 clears. */
+    fun highlightPlaybackWord(index: Int) {
+        webView?.evaluateJavascript("window.rhMorseMark && window.rhMorseMark($index);", null)
+    }
+
     fun find(query: String) {
         if (query.isBlank()) webView?.clearMatches() else webView?.findAllAsync(query)
     }
@@ -224,6 +246,84 @@ private fun extractWikiTitle(uri: Uri): String? {
     if (decoded.contains(':')) return null
     return decoded
 }
+
+private const val PLAYBACK_TEXT_JS = """
+(function(){
+  try {
+    var sel = 'p, li, h2, h3, blockquote, figure, table';
+    var cand = document.querySelectorAll(sel);
+    var blocks = [];
+    for (var i = 0; i < cand.length; i++) {
+      var el = cand[i];
+      if (el.parentElement && el.parentElement.closest && el.parentElement.closest(sel)) continue;
+      if (!el.offsetHeight) continue;
+      if (el.closest && el.closest('.infobox, .sidebar, .navbox, .hatnote, .reflist, .references, .gallery')) continue;
+      blocks.push(el);
+    }
+    var STOP = /^(references|see also|notes|external links|further reading|bibliography|sources|citations|footnotes|referenser|se även|noter|källor|externa länkar|vidare läsning|litteratur)$/i;
+    var introEnd = blocks.length, firstOnScreen = 0;
+    for (var j = 0; j < blocks.length; j++) {
+      if (blocks[j].tagName === 'H2') { introEnd = j; break; }
+    }
+    if (introEnd === blocks.length) introEnd = 0; // no sections: play it all
+    for (var k = 0; k < blocks.length; k++) {
+      if (blocks[k].getBoundingClientRect().bottom > 0) { firstOnScreen = k; break; }
+    }
+    // Words come from the visible text nodes, so each one keeps its place on the page.
+    // A word may run across nodes (<b>foo</b>bar); a block boundary always ends one.
+    var words = [], texts = [], cur = null, curText = '';
+    function endWord(){ if (cur) { words.push(cur); texts.push(curText); cur = null; curText = ''; } }
+    var shown = new Map();
+    function visible(node){
+      var e = node.parentElement;
+      if (!e) return false;
+      if (!shown.has(e)) shown.set(e, e.getClientRects().length > 0);
+      return shown.get(e);
+    }
+    for (var m = Math.max(introEnd, firstOnScreen); m < blocks.length; m++) {
+      var b = blocks[m], tag = b.tagName;
+      if (tag === 'FIGURE' || tag === 'TABLE') continue;
+      if (tag === 'H2' && STOP.test((b.innerText || '').replace(/\s+/g, ' ').trim())) break;
+      var walker = document.createTreeWalker(b, NodeFilter.SHOW_TEXT);
+      var node;
+      while ((node = walker.nextNode())) {
+        if (!visible(node)) continue;
+        var t = node.nodeValue, p = 0;
+        while (p < t.length) {
+          if (/\s/.test(t[p])) { endWord(); p++; continue; }
+          var q = p;
+          while (q < t.length && !/\s/.test(t[q])) q++;
+          if (!cur) cur = [];
+          cur.push([node, p, q]);
+          curText += t.substring(p, q);
+          p = q;
+        }
+      }
+      endWord();
+    }
+    window.rhMorseWords = words;
+    if (!window.rhMorseMark) {
+      var style = document.createElement('style');
+      style.textContent = '::highlight(rhmorse){background-color:#FFB35C;color:#100F14;}';
+      document.head.appendChild(style);
+      window.rhMorseMark = function(i){
+        if (!window.CSS || !CSS.highlights) return;
+        var w = (window.rhMorseWords || [])[i];
+        if (!w) { CSS.highlights.delete('rhmorse'); return; }
+        var r = document.createRange();
+        r.setStart(w[0][0], w[0][1]);
+        r.setEnd(w[w.length - 1][0], w[w.length - 1][2]);
+        CSS.highlights.set('rhmorse', new Highlight(r));
+        var box = r.getBoundingClientRect(), h = window.innerHeight;
+        if (box.top < h * 0.12 || box.bottom > h * 0.7) {
+          window.scrollBy({top: box.top - h * 0.3, behavior: 'smooth'});
+        }
+      };
+    }
+    return texts.join(' ');
+  } catch (e) { return ''; }
+})()
+"""
 
 private const val INJECT_JS = """
 (function(){

@@ -3,9 +3,11 @@ package com.rabbithole.app.data
 import com.rabbithole.app.data.local.EventType
 import com.rabbithole.app.data.remote.WikipediaRepository
 import com.rabbithole.app.feature.graph.encodeWikiTopics
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import retrofit2.HttpException
 
 /**
  * Fetches Wikipedia's topic labels for every read article that has none yet and stores
@@ -26,8 +28,8 @@ class TopicFetcher(
      * from them at read time, so the rules can change without refetching.
      */
     suspend fun fetchMissingClasses(): Int = mutex.withLock {
-        val have = eventLog.all()
-            .filter { it.type == EventType.WIKIDATA_CLASSES && it.articleId != null }
+        val have = eventLog.of(EventType.WIKIDATA_CLASSES)
+            .filter { it.articleId != null }
             .map { it.articleId!!.replace('_', ' ') }
             .toSet()
         val missing = readingRepo.allArticles().filter { it.id.replace('_', ' ') !in have }
@@ -44,14 +46,23 @@ class TopicFetcher(
     }
 
     suspend fun fetchMissing(): Int = mutex.withLock {
-        val have = eventLog.all()
-            .filter { it.type == EventType.WIKI_TOPICS && it.articleId != null }
+        val have = eventLog.of(EventType.WIKI_TOPICS)
+            .filter { it.articleId != null }
             .map { it.articleId!!.replace('_', ' ') }
             .toSet()
         val missing = readingRepo.allArticles().filter { it.id.replace('_', ' ') !in have }
         var fetched = 0
         for (a in missing) {
-            val scores = runCatching { wiki.topics(a.lang, a.title) }.getOrNull() ?: break
+            // One article Wikipedia cannot label must not hold up the rest.
+            val scores = try {
+                wiki.topics(a.lang, a.title)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: HttpException) {
+                if (e.code() == 429) break else continue
+            } catch (e: Exception) {
+                break // offline: next run
+            }
             eventLog.append(EventType.WIKI_TOPICS, articleId = a.id, text = encodeWikiTopics(scores))
             fetched++
             delay(150) // be gentle with the shared Wikimedia API

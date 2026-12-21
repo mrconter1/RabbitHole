@@ -14,6 +14,8 @@ object Routes {
     const val HOLE = "hole/{key}"
     const val TOP_READ = "top-read"
     const val HISTORY = "history"
+    const val SUBJECT = "subject"
+    const val READING_LIST = "reading-list"
     const val CATEGORY = "category/{variant}/{key}?sub={sub}"
 
     fun article(lang: String, title: String, fromId: String? = null, via: String): String {

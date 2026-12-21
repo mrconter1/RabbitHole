@@ -33,6 +33,7 @@ data class StatsUi(
     /** Level-1 category groups for [variant], most read first. */
     val groups: List<CategoryGroup> = emptyList(),
     val records: List<RecordStat> = emptyList(),
+    val insights: InsightsUi = InsightsUi(),
 )
 
 private const val WORDS_PER_PAGE = 300.0
@@ -69,6 +70,11 @@ class StatsViewModel(
             weekly = computeWeekly(sessions),
             variant = variant,
             groups = topLevelGroups(articles, topicResolver, variant),
+            insights = Insights.build(
+                articles, sessions, events, System.currentTimeMillis(),
+                stoppedAt = { Insights.lastSection(events, it) },
+                subjectOf = { topicResolver.subjectOf(it).label },
+            ),
             records = computeRecords(
                 sessions, articles,
                 buildRabbitHoles(articles, sessions, events, classifier.verdicts(events)),

@@ -41,6 +41,8 @@ import com.rabbithole.app.feature.stats.CategoryScreen
 import com.rabbithole.app.feature.stats.StatsScreen
 import com.rabbithole.app.feature.stats.TopReadScreen
 import com.rabbithole.app.feature.history.HistoryScreen
+import com.rabbithole.app.feature.readinglist.ReadingListScreen
+import com.rabbithole.app.feature.subject.SubjectScreen
 
 @Composable
 fun RabbitApp() {
@@ -109,6 +111,8 @@ fun RabbitApp() {
                             navController.navigate(Routes.SETTINGS) { launchSingleTop = true }
                         },
                         onOpenHistory = { navController.navigate(Routes.HISTORY) },
+                        onAskSubject = { navController.navigate(Routes.SUBJECT) },
+                        onOpenReadingList = { navController.navigate(Routes.READING_LIST) },
                     )
                 }
             }
@@ -150,6 +154,24 @@ fun RabbitApp() {
                     onOpenArticle = { lang, title ->
                         history.onForwardNavigation()
                         navController.navigate(Routes.article(lang, title, null, Via.HISTORY))
+                    },
+                )
+            }
+            composable(Routes.SUBJECT) {
+                SubjectScreen(
+                    onBack = { navController.popBackStack() },
+                    onOpenArticle = { lang, title ->
+                        history.onForwardNavigation()
+                        navController.navigate(Routes.article(lang, title, null, Via.SUBJECT))
+                    },
+                )
+            }
+            composable(Routes.READING_LIST) {
+                ReadingListScreen(
+                    onBack = { navController.popBackStack() },
+                    onOpenArticle = { lang, title ->
+                        history.onForwardNavigation()
+                        navController.navigate(Routes.article(lang, title, null, Via.SAVED))
                     },
                 )
             }

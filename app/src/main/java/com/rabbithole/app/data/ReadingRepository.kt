@@ -82,8 +82,7 @@ class ReadingRepository(
                 engagedMs = engagedMs,
             )
         )
-        val article = articleDao.getById(articleId) ?: return
-        articleDao.upsert(article.copy(totalEngagedMs = article.totalEngagedMs + engagedMs))
+        articleDao.addEngaged(articleId, engagedMs)
     }
 
     suspend fun getArticle(id: String): ArticleEntity? = articleDao.getById(id)
@@ -93,6 +92,7 @@ class ReadingRepository(
     suspend fun allArticles(): List<ArticleEntity> = articleDao.observeAll().first()
     fun observeSessionsFor(id: String): Flow<List<ReadingSessionEntity>> =
         sessionDao.observeForArticle(id)
+    suspend fun allSessions(): List<ReadingSessionEntity> = sessionDao.observeAll().first()
     fun observeAllSessions(): Flow<List<ReadingSessionEntity>> = sessionDao.observeAll()
     fun observeEdges(): Flow<List<GraphEdgeEntity>> = graphDao.observeEdges()
     fun observeArticleCount(): Flow<Int> = articleDao.observeCount()
@@ -114,6 +114,12 @@ class ReadingRepository(
 
     suspend fun saveScrollProgress(articleId: String, progress: Float) =
         articleDao.updateScrollProgress(articleId, progress.coerceIn(0f, 1f))
+
+    suspend fun raiseFurthest(articleId: String, progress: Float) =
+        articleDao.raiseFurthest(articleId, progress.coerceIn(0f, 1f))
+
+    suspend fun updateLength(articleId: String, words: Int, avgWpm: Int) =
+        articleDao.updateLength(articleId, words, estimatedReadMs(words, avgWpm))
 
     suspend fun getNodePositions(): List<NodePositionEntity> = positionDao.getAll()
     suspend fun saveNodePositions(positions: List<NodePositionEntity>) =

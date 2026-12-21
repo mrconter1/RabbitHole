@@ -24,6 +24,8 @@ data class ArticleEntity(
     val openCount: Int,
     /** Last reading position as a fraction of the scrollable article height (0..1). */
     val scrollProgress: Float = 0f,
+    /** Furthest position the reader stayed at (0..1); never goes back when they scroll up. */
+    val furthestProgress: Float = 0f,
 )
 
 /** A single continuous reading session on one article. */

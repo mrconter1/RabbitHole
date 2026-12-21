@@ -26,6 +26,10 @@ class SettingsViewModel(
     fun setHomeLang(v: String) = viewModelScope.launch { repo.setHomeLang(v) }
     fun setAvgWpm(v: Int) = viewModelScope.launch { repo.setAvgWpm(v) }
     fun setIdleTimeoutSec(v: Int) = viewModelScope.launch { repo.setIdleTimeoutSec(v) }
+    fun setMorseCharWpm(v: Int) = viewModelScope.launch { repo.setMorseCharWpm(v) }
+    fun setMorseEffectiveWpm(v: Int) = viewModelScope.launch { repo.setMorseEffectiveWpm(v) }
+    fun setMorseToneHz(v: Int) = viewModelScope.launch { repo.setMorseToneHz(v) }
+    fun setMorseSleepMin(v: Int) = viewModelScope.launch { repo.setMorseSleepMin(v) }
     fun setDebugMode(v: Boolean) = viewModelScope.launch { repo.setDebugMode(v) }
 
     /** Deletes all reading history, sessions, and the graph. */

@@ -43,6 +43,9 @@ interface WikipediaService {
     suspend fun pages(@Url url: String): GenSearchResponseDto
 
     @GET
+    suspend fun raw(@Url url: String, @QueryMap params: Map<String, String>): String
+
+    @GET
     suspend fun linkQuery(@Url url: String, @QueryMap params: Map<String, String>): LinkQueryResponseDto
 
     @FormUrlEncoded
