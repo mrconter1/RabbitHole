@@ -175,7 +175,7 @@ class Recommender(
             val skip = HashSet(ctx.articles.map { norm(it.title) } + ctx.feedback.disliked.map(::norm))
             val items = ArrayList<Recommendation>()
             val perAngle = HashMap<String, Int>()
-            ask(subjectPrompt(ctx, subject), thinking = false) { array, obj ->
+            ask(subjectPrompt(ctx, subject)) { array, obj ->
                 val p = if (array == "recommendations") parsePick(obj) else null
                 val angle = p?.thread?.lowercase() ?: return@ask
                 if (items.size >= SUBJECT_COUNT || (perAngle[angle] ?: 0) >= 3) return@ask
@@ -255,7 +255,7 @@ Answer with JSON only, no prose, no code fence:
         builder.threadWeights = weights()
         var fromModel = 0
         val prompt = buildPrompt(ctx, known, shownItems.map { it.displayTitle }, count, seats)
-        val reply = ask(prompt, thinking = known == null) { array, obj ->
+        val reply = ask(prompt) { array, obj ->
             if (array == "threads") {
                 if (known == null) parseThread(obj)?.let { threads += it; builder.threadWeights = weights() }
                 return@ask
@@ -518,22 +518,19 @@ Keep each thread "note" under 15 words:
 
     /**
      * Sends the prompt and reads the answer as it is written. [onObject] gets every
-     * finished thread and suggestion at once. The model thinks only briefly, and only
-     * when it has to work out the reader from scratch: long thinking was most of the
-     * 85 seconds a run used to take, with nothing on screen until the very end.
+     * finished thread and suggestion at once. The model thinks only briefly: long
+     * thinking was most of the 85 seconds a run used to take, with nothing on screen until the very end.
      */
     private suspend fun ask(
         prompt: String,
-        thinking: Boolean,
         onObject: suspend (array: String, obj: JSONObject) -> Unit,
     ): JSONObject = withContext(Dispatchers.IO) {
         val body = JSONObject()
             .put("model", MODEL)
             .put("max_tokens", MAX_TOKENS)
             .put("stream", true)
-            // Measured: this model ignores a thinking budget (asked for 1,024 tokens, it used
-            // 7,401 and 74 s) and refuses "disabled" with a 400. Effort is what it obeys.
-            .put("reasoning", JSONObject().put("effort", if (thinking) "low" else "minimal"))
+            // Thinking cannot be switched off for this model; low is the least it offers.
+            .put("reasoning", JSONObject().put("effort", "low"))
             .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", prompt)))
         val req = Request.Builder()
             .url("https://openrouter.ai/api/v1/chat/completions")
@@ -544,7 +541,7 @@ Keep each thread "note" under 15 words:
         runCatching { lastPrompt.writeText(prompt) }
         val started = System.currentTimeMillis()
         fun secs() = "%.1f".format(Locale.US, (System.currentTimeMillis() - started) / 1000.0)
-        Log.i(TAG, "asking $MODEL, prompt ${prompt.length} chars, thinking $thinking")
+        Log.i(TAG, "asking $MODEL, prompt ${prompt.length} chars")
         val stream = StreamedArrays(setOf("threads", "recommendations"))
         var finish = ""
         var firstText = true
@@ -658,7 +655,7 @@ Keep each thread "note" under 15 words:
 
     companion object {
         private const val TAG = "Recommender"
-        const val MODEL = "anthropic/claude-fable-5.2"
+        const val MODEL = "anthropic/claude-opus-5.6"
         const val PAGE = 20
         /** Bumped when the algorithm changes, so an old cached set is replaced at once. */
         const val VERSION = 3
