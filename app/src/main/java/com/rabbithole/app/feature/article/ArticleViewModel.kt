@@ -4,8 +4,10 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.rabbithole.app.data.ArticleTextStore
 import com.rabbithole.app.data.EventLog
+import com.rabbithole.app.data.ReadingList
 import com.rabbithole.app.data.ReadingRepository
 import com.rabbithole.app.data.local.EventType
+import com.rabbithole.app.data.local.Via
 import com.rabbithole.app.data.remote.WikipediaRepository
 import com.rabbithole.app.data.settings.AppSettings
 import com.rabbithole.app.data.settings.SettingsRepository
@@ -21,6 +23,9 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.util.UUID
 
+/** Staying this long at a place makes it a place that was read. */
+private const val FURTHEST_DWELL_MS = 4_000L
+
 data class Section(val anchor: String, val title: String, val level: Int)
 
 data class ArticleUiState(
@@ -34,6 +39,8 @@ data class ArticleUiState(
     val debugMode: Boolean = false,
     val engagedMs: Long = 0,
     val estimatedReadMs: Long = 0,
+    /** Where to offer a jump to: the furthest point, when this visit started well before it. */
+    val furthest: Float? = null,
 )
 
 class ArticleViewModel(
@@ -46,6 +53,7 @@ class ArticleViewModel(
     private val settingsRepo: SettingsRepository,
     private val eventLog: EventLog,
     private val textStore: ArticleTextStore,
+    private val readingList: ReadingList,
 ) : ViewModel() {
 
     /** Ties this screen's open, pauses, scrolls and close together in the event log. */
@@ -71,6 +79,9 @@ class ArticleViewModel(
 
     /** Latest scroll position reported by the screen; flushed on pause. */
     private var latestScrollProgress: Float = 0f
+    /** False until the saved position has been read: leaving earlier must not overwrite it with zero. */
+    private var positionKnown = false
+    private var furthestJob: Job? = null
     private var scrollSaveJob: Job? = null
 
     init {
@@ -108,7 +119,11 @@ class ArticleViewModel(
         readingRepo.observeArticle(articleId).first()?.let {
             persistedEngagedMs = it.totalEngagedMs
             latestScrollProgress = it.scrollProgress
+            if (it.furthestProgress - it.scrollProgress > 0.1f && it.furthestProgress < 0.97f) {
+                _state.value = _state.value.copy(furthest = it.furthestProgress)
+            }
         }
+        positionKnown = true
         _state.value = _state.value.copy(
             loading = false,
             content = content,
@@ -168,7 +183,14 @@ class ArticleViewModel(
 
     /** Called by the screen as the WebView reports scroll; also persisted throttled. */
     fun onScrollChanged(progress: Float) {
+        if (!positionKnown) return
         latestScrollProgress = progress
+        // Furthest only counts places the reader stayed at, not a fling to the bottom.
+        furthestJob?.cancel()
+        furthestJob = viewModelScope.launch {
+            delay(FURTHEST_DWELL_MS)
+            readingRepo.raiseFurthest(articleId, progress)
+        }
         // Opportunistic save so the position survives even an abrupt process kill.
         // At most one write every 2s; the pause flush below catches the final value.
         if (scrollSaveJob?.isActive != true) {
@@ -212,10 +234,11 @@ class ArticleViewModel(
         tickerJob?.cancel()
         tickerJob = null
         scrollSaveJob?.cancel()
+        furthestJob?.cancel()
         // Always remember where the user was, even if no engaged time accrued.
         // NonCancellable: when this entry is popped off the backstack, the ViewModel's
         // scope is cancelled in the same frame; these writes must still land.
-        viewModelScope.launch(NonCancellable) {
+        if (positionKnown) viewModelScope.launch(NonCancellable) {
             readingRepo.saveScrollProgress(articleId, latestScrollProgress)
         }
         val stretch = (if (reason == "idle") clock.idle() else clock.toBack()) ?: return
@@ -229,6 +252,17 @@ class ArticleViewModel(
                 _state.value = _state.value.copy(engagedMs = liveEngagedMs())
             }
         }
+    }
+
+    fun dismissFurthest() {
+        _state.value = _state.value.copy(furthest = null)
+    }
+
+    /** Puts a previewed link on the reading list. */
+    fun savePreview() {
+        val p = _state.value.preview ?: return
+        readingList.save(p.id, p.displayTitle, p.description, p.thumbnailUrl, from = Via.LINK)
+        dismissPreview()
     }
 
     override fun onCleared() {

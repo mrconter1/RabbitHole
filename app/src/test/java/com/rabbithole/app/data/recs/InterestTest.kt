@@ -108,35 +108,25 @@ class InterestTest {
         assertEquals(listOf("Jonestown"), fb.hits.map { it.first })
         assertEquals(listOf("Piltdown Man"), fb.dropped.map { it.first })
         assertTrue(fb.seenNotOpened.isEmpty())
-        assertEquals(PickFeedback.DEFAULT_DISCOVERY, fb.discoveryShare, 0.0)
-    }
-
-    @Test
-    fun `discovery share follows which kind gets read`() {
-        val events = (1..10).map { seen("D$it", 190, "discovery") } + (1..10).map { seen("K$it", 190) }
-        val read = (1..8).map { article("D$it", 10.0) } + article("K1", 10.0)
-        val fb = Feedback.of(events, read, utc)
-        assertTrue(fb.discoveryShare > 0.5)
-        assertTrue(fb.discoveryShare <= 0.65)
     }
 
     @Test
     fun `page is spread over threads by weight`() {
-        val ranked = (1..10).map { RankedPick("Collapse$it", "Collapse", false) } +
-            (1..3).map { RankedPick("Math$it", "Open problems", false) } +
-            (1..6).map { RankedPick("New$it", "Collapse", true) }
-        val page = Selection.page(ranked, count = 10, discoveryCount = 5, threadWeights = mapOf("collapse" to 60.0, "open problems" to 40.0)) { it }
+        val ranked = (1..10).map { RankedPick("Collapse$it", "Collapse", Lane.DEEPEN) } +
+            (1..3).map { RankedPick("Math$it", "Open problems", Lane.DEEPEN) } +
+            (1..6).map { RankedPick("New$it", "Collapse", Lane.BRIDGE) }
+        val page = Selection.page(ranked, count = 10, seats = mapOf(Lane.DEEPEN to 5, Lane.BRIDGE to 5), threadWeights = mapOf("collapse" to 60.0, "open problems" to 40.0)) { it }
         assertEquals(10, page.size)
-        assertEquals(5, page.count { it.discovery })
+        assertEquals(5, page.count { it.lane == Lane.BRIDGE })
         // 5 deepening seats: Collapse is capped at ceil(0.6 * 5) + 1 = 4, so the quiet thread is seated.
-        assertEquals(4, page.count { !it.discovery && it.thread == "Collapse" })
+        assertEquals(4, page.count { it.lane == Lane.DEEPEN && it.thread == "Collapse" })
         assertEquals(1, page.count { it.thread == "Open problems" })
     }
 
     @Test
     fun `a short page is filled from what the caps skipped`() {
-        val ranked = (1..6).map { RankedPick("A$it", "Only", false) }
-        val page = Selection.page(ranked, count = 5, discoveryCount = 3, threadWeights = mapOf("only" to 100.0)) { it }
+        val ranked = (1..6).map { RankedPick("A$it", "Only", Lane.DEEPEN) }
+        val page = Selection.page(ranked, count = 5, seats = mapOf(Lane.DEEPEN to 2, Lane.BRIDGE to 3), threadWeights = mapOf("only" to 100.0)) { it }
         assertEquals(5, page.size)
     }
 
@@ -162,14 +152,15 @@ class InterestTest {
 
     @Test
     fun `page grows pick by pick and gives the same result as all at once`() {
-        val ranked = (1..10).map { RankedPick("Collapse$it", "Collapse", false) } +
-            (1..3).map { RankedPick("Math$it", "Open problems", false) } +
-            (1..6).map { RankedPick("New$it", "Collapse", true) }
+        val ranked = (1..10).map { RankedPick("Collapse$it", "Collapse", Lane.DEEPEN) } +
+            (1..3).map { RankedPick("Math$it", "Open problems", Lane.DEEPEN) } +
+            (1..6).map { RankedPick("New$it", "Collapse", Lane.BRIDGE) }
         val weights = mapOf("collapse" to 60.0, "open problems" to 40.0)
-        val builder = PageBuilder<RankedPick>(10, 5).also { it.threadWeights = weights }
+        val seats = mapOf(Lane.DEEPEN to 5, Lane.BRIDGE to 5)
+        val builder = PageBuilder<RankedPick>(10, seats).also { it.threadWeights = weights }
         assertTrue(builder.offer(ranked[0], ranked[0]))
         assertEquals(1, builder.page.size)
         ranked.drop(1).forEach { builder.offer(it, it) }
-        assertEquals(Selection.page(ranked, 10, 5, weights) { it }, builder.finish())
+        assertEquals(Selection.page(ranked, 10, seats, weights) { it }, builder.finish())
     }
 }

@@ -81,7 +81,8 @@ class ArticleTextStore(context: Context) {
                     ),
                     html = o.getString("html"),
                     baseUrl = o.getString("baseUrl"),
-                    wordCount = o.optInt("wordCount"),
+                    // Recounted: copies saved earlier carry a count that included the references.
+                    wordCount = ProseLength.ofHtml(o.getString("html")),
                 ),
                 savedAt = o.optLong("savedAt"),
             )

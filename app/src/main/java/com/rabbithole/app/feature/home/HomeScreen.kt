@@ -3,7 +3,25 @@ package com.rabbithole.app.feature.home
 import androidx.compose.material3.IconButton
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Refresh
-import com.rabbithole.app.data.Recommendation
+import com.rabbithole.app.data.recs.Feedback
+import com.rabbithole.app.data.recs.Lane
+import com.rabbithole.app.data.recs.RATINGS
+import com.rabbithole.app.data.recs.STOP_REASONS
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.material.icons.rounded.Bookmarks
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -65,17 +83,21 @@ import com.rabbithole.app.ui.common.SearchOverlay
 import com.rabbithole.app.ui.common.languageName
 import androidx.compose.ui.unit.sp
 
+private const val PICK_KEY = "pick:"
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     onOpenArticle: (lang: String, title: String, via: String) -> Unit,
     onPickLanguage: () -> Unit,
     onOpenHistory: () -> Unit,
+    onAskSubject: () -> Unit,
+    onOpenReadingList: () -> Unit,
 ) {
     val container = rememberContainer()
     val vm: HomeViewModel = viewModel(
         factory = containerFactory(container) {
-            HomeViewModel(it.wikiRepository, it.readingRepository, it.settingsRepository, it.recommender, it.eventLog, it.picksJobs)
+            HomeViewModel(it.wikiRepository, it.readingRepository, it.settingsRepository, it.recommender, it.eventLog, it.picksJobs, it.pickTaps)
         },
     )
     val picks by vm.picks.collectAsStateWithLifecycle()
@@ -84,6 +106,31 @@ fun HomeScreen(
     val recent by vm.recent.collectAsStateWithLifecycle()
     var showSearch by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
+    val ratingDue by vm.ratingDue.collectAsStateWithLifecycle()
+    val askStop by vm.askStop.collectAsStateWithLifecycle()
+    val savedCount by vm.savedCount.collectAsStateWithLifecycle()
+    val actions = PickActions(
+        onOpen = { onOpenArticle(it.lang, it.title, Via.RECOMMENDED) },
+        onMore = vm::onMore, onLess = vm::onLess, onToggleSave = vm::onToggleSave,
+    )
+
+    // A suggestion counts as seen when all of it has been on screen for a second without
+    // scrolling. Being laid out is not enough: the list prepares rows below the screen.
+    val shownPicks by rememberUpdatedState(picks.items)
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(listState, lifecycleOwner) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            snapshotFlow {
+                val info = listState.layoutInfo
+                info.visibleItemsInfo
+                    .filter { it.offset >= info.viewportStartOffset && it.offset + it.size <= info.viewportEndOffset }
+                    .mapNotNull { (it.key as? String)?.takeIf { k -> k.startsWith(PICK_KEY) }?.removePrefix(PICK_KEY) }
+            }.distinctUntilChanged().collectLatest { titles ->
+                delay(1_000)
+                shownPicks.forEachIndexed { rank, p -> if (p.title in titles) vm.onPickSeen(p, rank) }
+            }
+        }
+    }
 
     Box(Modifier.fillMaxSize()) {
     LazyColumn(
@@ -96,7 +143,13 @@ fun HomeScreen(
                 Modifier.fillMaxWidth().padding(16.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Rabbithole", style = MaterialTheme.typography.headlineLarge, modifier = Modifier.weight(1f))
+                Text("Rabbithole", style = MaterialTheme.typography.headlineLarge, modifier = Modifier.weight(1f).semantics { heading() })
+                IconButton(onClick = onOpenReadingList) {
+                    Icon(
+                        Icons.Rounded.Bookmarks,
+                        contentDescription = if (savedCount == 0) "Reading list" else "Reading list, $savedCount saved",
+                    )
+                }
                 IconButton(onClick = onOpenHistory) {
                     Icon(Icons.Rounded.History, contentDescription = "History")
                 }
@@ -144,6 +197,18 @@ fun HomeScreen(
             }
         }
 
+        val rate = ratingDue
+        val stop = askStop
+        if (stop != null) {
+            item(key = "stop") {
+                QuestionCard("Why did you stop reading ${stop.displayTitle}?", STOP_REASONS, { vm.stopReason(stop, it) }) { vm.stopReason(stop, null) }
+            }
+        } else if (rate != null) {
+            item(key = "rate") {
+                QuestionCard("Was ${rate.displayTitle} worth reading?", RATINGS, { vm.rate(rate, it) }) { vm.rate(rate, null) }
+            }
+        }
+
         if (recent.isNotEmpty()) {
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -165,7 +230,7 @@ fun HomeScreen(
             }
         }
 
-        if (picks.available && recent.isNotEmpty()) {
+        if (picks.available) {
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.weight(1f)) { SectionHeader("Picked for you") }
@@ -179,6 +244,11 @@ fun HomeScreen(
                             Icon(Icons.Rounded.Refresh, contentDescription = "New suggestions")
                         }
                     }
+                }
+            }
+            item {
+                OutlinedButton(onClick = onAskSubject, modifier = Modifier.padding(start = 16.dp, bottom = 6.dp)) {
+                    Text("Ask for a subject")
                 }
             }
             if (picks.profile.isNotBlank()) {
@@ -222,16 +292,17 @@ fun HomeScreen(
                     )
                 }
             }
-            itemsIndexed(picks.items) { index, pick ->
+            itemsIndexed(picks.items, key = { _, p -> PICK_KEY + p.title }) { index, pick ->
+                Column {
                 if (index > 0) {
                     HorizontalDivider(
                         Modifier.padding(start = 116.dp, end = 16.dp),
                         color = MaterialTheme.colorScheme.outlineVariant,
                     )
                 }
-                // Composed means on screen (or about to be): that is an impression.
-                LaunchedEffect(pick.title) { vm.onPickSeen(pick) }
-                PickRow(pick) { onOpenArticle(pick.lang, pick.title, Via.RECOMMENDED) }
+                val key = Feedback.normTitle(pick.title)
+                PickRow(pick, Lane.of(pick.lane)?.label, key in picks.taps.liked, key in picks.taps.saved, actions)
+                }
             }
             if (picks.items.isNotEmpty()) {
                 item {
@@ -261,7 +332,7 @@ fun HomeScreen(
                 featured.articles.firstOrNull()?.let { hero ->
                     item { HeroCard(hero) { onOpenArticle(hero.lang, hero.title, Via.FEATURED) } }
                 }
-                itemsIndexed(featured.articles.drop(1)) { index, summary ->
+                itemsIndexed(featured.articles.drop(1).take(5)) { index, summary ->
                     if (index > 0) {
                         HorizontalDivider(
                             Modifier.padding(start = 116.dp, end = 16.dp),
@@ -297,8 +368,25 @@ private fun SectionHeader(text: String) {
     Text(
         text,
         style = MaterialTheme.typography.titleLarge,
-        modifier = Modifier.padding(start = 16.dp, top = 20.dp, bottom = 8.dp),
+        modifier = Modifier.padding(start = 16.dp, top = 20.dp, bottom = 8.dp).semantics { heading() },
     )
+}
+
+/** A one-tap question; an answer or the close button makes it go away. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun QuestionCard(question: String, answers: List<Pair<String, String>>, onAnswer: (String) -> Unit, onSkip: () -> Unit) {
+    Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 16.dp)) {
+        Column(Modifier.padding(start = 16.dp, top = 8.dp, end = 4.dp, bottom = 12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(question, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                IconButton(onClick = onSkip) { Icon(Icons.Rounded.Close, contentDescription = "Skip the question") }
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                answers.forEach { (key, label) -> OutlinedButton(onClick = { onAnswer(key) }) { Text(label) } }
+            }
+        }
+    }
 }
 
 /** Full-bleed hero for today's featured article: image, scrim, title overlay. */
@@ -374,50 +462,6 @@ private fun RecentCard(article: ArticleEntity, onClick: () -> Unit) {
                 style = MaterialTheme.typography.labelLarge,
                 maxLines = 2, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.align(Alignment.BottomStart).padding(10.dp),
-            )
-        }
-    }
-}
-
-/** A suggestion: like a featured row, with the reason it was picked underneath. */
-@Composable
-private fun PickRow(pick: Recommendation, onClick: () -> Unit) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        ArticleThumb(
-            title = pick.displayTitle,
-            url = pick.thumbnailUrl,
-            modifier = Modifier
-                .size(84.dp)
-                .clip(RoundedCornerShape(16.dp)),
-            monogramSize = 30.sp,
-        )
-        Column(Modifier.padding(start = 14.dp)) {
-            if (pick.discovery) {
-                Text(
-                    "NEW AREA",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.Bold,
-                )
-            }
-            Text(
-                pick.displayTitle,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 2, overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                pick.reason.ifBlank { pick.description.orEmpty() },
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 3, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(top = 2.dp),
             )
         }
     }

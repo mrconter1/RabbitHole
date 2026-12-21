@@ -54,7 +54,14 @@ object EventType {
     const val HOME = "home"
     const val WIKI_TOPICS = "wiki_topics"       // text = "topic=score;topic=score" from Wikimedia's topic model ("" = none)
     const val WIKIDATA_CLASSES = "wikidata_classes" // text = Wikidata "instance of" labels joined by "|" ("" = none)
-    const val PICK_SEEN = "pick_seen"           // a suggestion came on screen: articleId, text = discovery|deepen
+    const val PICK_SEEN = "pick_seen"           // a suggestion stayed on screen: articleId, text = discovery|deepen, via = lane, value = rank (older rows: no lane, counted when merely laid out)
+    const val PICK_FEEDBACK = "pick_feedback"   // one tap on a suggestion: articleId, text = more|less, via = lane
+    const val SAVED = "saved"                   // put on the reading list: articleId, text = JSON {title, description, thumbnail}, via = where
+    const val UNSAVED = "unsaved"               // taken off the reading list
+    const val READ_RATING = "read_rating"       // after a longer read: articleId, text = worth|so-so|not|skipped
+    const val STOP_REASON = "stop_reason"       // why the reader stopped: articleId, text = finished|enough|lost interest|too long|interrupted
+    const val SUBJECT_ASK = "subject_ask"       // asked for suggestions about a subject: text = subject
+    const val LENGTH_RECOUNT = "length_recount" // word count redone without references: value = words
     const val LEGACY_SESSION = "legacy_session" // backfilled from reading_sessions: at = start, text = end, value = engaged ms
     const val LEGACY_EDGE = "legacy_edge"       // backfilled from graph_edges (link or search unknown)
     const val LEGACY_EDGE_KIND = "legacy_edge_kind" // verdict on a legacy edge: articleId/fromArticleId as in it, text = link|search
@@ -71,5 +78,7 @@ object Via {
     const val FORWARD = "forward"
     const val HISTORY = "history"
     const val RECOMMENDED = "recommended"
+    const val SUBJECT = "subject"
+    const val SAVED = "saved"
     const val UNKNOWN = "unknown"
 }

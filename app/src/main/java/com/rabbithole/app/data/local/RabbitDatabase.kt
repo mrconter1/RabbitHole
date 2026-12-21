@@ -1,6 +1,7 @@
 package com.rabbithole.app.data.local
 
 import android.content.Context
+import androidx.annotation.VisibleForTesting
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
@@ -15,7 +16,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         NodePositionEntity::class,
         EventEntity::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = false,
 )
 abstract class RabbitDatabase : RoomDatabase() {
@@ -114,6 +115,21 @@ abstract class RabbitDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v6: the furthest point reached, kept apart from the last position, which goes
+         * back to zero when the reader scrolls up before leaving. Filled from the scroll log.
+         */
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `articles` ADD COLUMN `furthestProgress` REAL NOT NULL DEFAULT 0")
+                db.execSQL(
+                    "UPDATE `articles` SET `furthestProgress` = MAX(`scrollProgress`, COALESCE((" +
+                        "SELECT MAX(e.`value`) FROM `events` e WHERE e.`type` = '${EventType.SCROLL}' " +
+                        "AND e.`articleId` = `articles`.`id`), 0))"
+                )
+            }
+        }
+
         @Volatile
         private var INSTANCE: RabbitDatabase? = null
 
@@ -124,9 +140,13 @@ abstract class RabbitDatabase : RoomDatabase() {
                     RabbitDatabase::class.java,
                     "rabbithole.db",
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                     .build()
                     .also { INSTANCE = it }
             }
+
+        /** Each test starts with an empty app folder, so it needs a fresh connection too. */
+        @VisibleForTesting
+        fun reset() { INSTANCE?.close(); INSTANCE = null }
     }
 }

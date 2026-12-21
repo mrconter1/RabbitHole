@@ -6,6 +6,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 /**
@@ -34,11 +35,13 @@ class EventLog(private val dao: EventDao) {
     }
 
     /** Like [log], but returns once the row is written (for callers that read it back). */
-    suspend fun append(type: String, articleId: String? = null, fromArticleId: String? = null, text: String? = null) {
+    suspend fun append(
+        type: String, articleId: String? = null, fromArticleId: String? = null, text: String? = null, value: Double? = null,
+    ) {
         dao.insert(
             EventEntity(
                 at = System.currentTimeMillis(), type = type, articleId = articleId,
-                fromArticleId = fromArticleId, text = text,
+                fromArticleId = fromArticleId, text = text, value = value,
             )
         )
     }
@@ -46,4 +49,9 @@ class EventLog(private val dao: EventDao) {
     suspend fun all(): List<EventEntity> = dao.getAll()
 
     fun observeAll(): Flow<List<EventEntity>> = dao.observeAll()
+
+    suspend fun of(vararg types: String): List<EventEntity> = dao.getTypes(types.toList())
+
+    /** Only the given types; scrolls and the like do not cause a new value. */
+    fun observe(vararg types: String): Flow<List<EventEntity>> = dao.observeTypes(types.toList()).distinctUntilChanged()
 }

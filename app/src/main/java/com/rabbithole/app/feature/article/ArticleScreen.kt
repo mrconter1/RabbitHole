@@ -118,7 +118,7 @@ fun ArticleScreen(
             ArticleViewModel(
                 lang, title, fromId, via,
                 it.wikiRepository, it.readingRepository, it.settingsRepository, it.eventLog,
-                it.articleTextStore,
+                it.articleTextStore, it.readingList,
             )
         },
     )
@@ -323,6 +323,25 @@ fun ArticleScreen(
                 )
             }
 
+            // Started well before the furthest point reached: offer to go there.
+            state.furthest?.takeIf { state.content != null }?.let { far ->
+                Surface(
+                    modifier = Modifier.align(Alignment.TopCenter).padding(top = 12.dp),
+                    shape = MaterialTheme.shapes.extraLarge,
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    shadowElevation = 6.dp,
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = { controller.scrollToProgress(far); vm.dismissFurthest() }) {
+                            Text("Go to your furthest point, ${(far * 100).roundToInt()} percent")
+                        }
+                        IconButton(onClick = { vm.dismissFurthest() }) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Stay here")
+                        }
+                    }
+                }
+            }
+
             // Floating action pill: find-in-article + contents.
             if (!showFind && !state.loading) {
                 Surface(
@@ -461,6 +480,7 @@ fun ArticleScreen(
                             Spacer(Modifier.weight(1f))
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                                 TextButton(onClick = { vm.dismissPreview() }) { Text("Close") }
+                                TextButton(onClick = { vm.savePreview() }) { Text("Save") }
                                 Button(onClick = {
                                     val t = preview.title
                                     vm.dismissPreview()

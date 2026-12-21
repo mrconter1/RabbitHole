@@ -10,21 +10,32 @@ import com.rabbithole.app.data.local.ReadingSessionEntity
 import com.rabbithole.app.data.recs.ArticleSignal
 import com.rabbithole.app.data.recs.Feedback
 import com.rabbithole.app.data.recs.InterestModel
+import com.rabbithole.app.data.recs.HIT_MS
 import com.rabbithole.app.data.recs.Labels
+import com.rabbithole.app.data.recs.Lane
+import com.rabbithole.app.data.recs.LanePlan
+import com.rabbithole.app.data.recs.MAX_DARK_SHARE
+import com.rabbithole.app.data.recs.MAX_SUBJECT_SHARE
+import com.rabbithole.app.data.recs.TopicBalance
 import com.rabbithole.app.data.recs.PickFeedback
 import com.rabbithole.app.data.recs.RankedPick
 import com.rabbithole.app.data.recs.PageBuilder
 import com.rabbithole.app.data.recs.StreamedArrays
 import com.rabbithole.app.data.remote.WikipediaRepository
+import com.rabbithole.app.feature.graph.Topic
 import com.rabbithole.app.feature.graph.TopicResolver
+import com.rabbithole.app.feature.graph.decodeWikiTopics
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -52,6 +63,8 @@ data class Recommendation(
     val discovery: Boolean = false,
     /** The interest thread it belongs to ("" for older sets). */
     val thread: String = "",
+    /** Key of the [Lane] it was picked for, or "subject" when it answers a request. */
+    val lane: String = if (discovery) Lane.BRIDGE.key else Lane.DEEPEN.key,
 )
 
 /** One lasting interest of the reader, found by looking at the whole history at once. */
@@ -94,7 +107,8 @@ data class RecommendationSet(
  *    how much of each the reader has in effect already read.
  * 4. Local filters: the title must exist on Wikipedia; nothing opened before, shown on
  *    this list, retired after being passed over, or largely covered by a deep read.
- *    The page is then spread over threads in proportion to their weight.
+ *    The page has seats for four lanes ([Lane]) that shift with what gets read, saved
+ *    and liked, and caps on dark subjects and on any single subject ([PageBuilder]).
  */
 class Recommender(
     context: Context,
@@ -102,8 +116,10 @@ class Recommender(
     private val readingRepo: ReadingRepository,
     private val eventLog: EventLog,
     private val wiki: WikipediaRepository,
+    private val topicFetcher: TopicFetcher,
 ) {
     private val file = File(context.filesDir, "recommendations.json")
+    private val subjectFile = File(context.filesDir, "subject-picks.json")
     /** The last prompt and raw reply, kept for inspecting what the recommender saw and said. */
     private val lastPrompt = File(context.filesDir, "recommender-last-prompt.txt")
     private val lastReply = File(context.filesDir, "recommender-last-reply.json")
@@ -144,6 +160,66 @@ class Recommender(
         }
     }
 
+    /** The last answered subject request; its summary is the subject. */
+    fun cachedSubject(): RecommendationSet? = runCatching { decode(JSONObject(subjectFile.readText())) }.getOrNull()
+
+    /** A subject request being answered, growing as suggestions arrive; null when idle. */
+    val liveSubject = MutableStateFlow<RecommendationSet?>(null)
+
+    /** Suggestions about one subject the reader named, from several angles. */
+    suspend fun forSubject(subject: String): RecommendationSet = mutex.withLock {
+        try {
+            val ctx = context()
+            fun set(items: List<Recommendation>) = RecommendationSet(ctx.now, ctx.articles.size, "", subject, items, emptyList(), VERSION)
+            liveSubject.value = set(emptyList())
+            val skip = HashSet(ctx.articles.map { norm(it.title) } + ctx.feedback.disliked.map(::norm))
+            val items = ArrayList<Recommendation>()
+            val perAngle = HashMap<String, Int>()
+            ask(subjectPrompt(ctx, subject), thinking = false) { array, obj ->
+                val p = if (array == "recommendations") parsePick(obj) else null
+                val angle = p?.thread?.lowercase() ?: return@ask
+                if (items.size >= SUBJECT_COUNT || (perAngle[angle] ?: 0) >= 3) return@ask
+                val rec = verified(ctx.lang, p, skip)?.copy(lane = SUBJECT_LANE) ?: return@ask
+                perAngle[angle] = (perAngle[angle] ?: 0) + 1
+                items += rec
+                liveSubject.value = set(items.toList())
+            }
+            if (items.isEmpty()) error("Nothing found for $subject. Try other words.")
+            set(items).also { withContext(Dispatchers.IO) { subjectFile.writeText(encode(it).toString()) } }
+        } finally {
+            liveSubject.value = null
+        }
+    }
+
+    private suspend fun subjectPrompt(ctx: ReaderContext, subject: String): String {
+        val best = ctx.signals.filter { !it.bounced }.sortedByDescending { it.longScore }.take(25)
+            .joinToString(", ") { it.article.displayTitle }
+        val found = wiki.search(ctx.lang, subject, 15).items.joinToString("\n") { r ->
+            "- ${r.title}" + (r.description?.let { " ($it)" } ?: "")
+        }.ifBlank { "(none)" }
+        return """
+You recommend English Wikipedia articles to one reader who asked for articles about: "$subject"
+
+Articles this reader has spent the most time on, to judge what kind of telling holds them. Do not steer the subject towards these:
+$best
+
+What Wikipedia's search finds for the subject, for exact titles; use only what is good:
+$found
+
+Suggest ${SUBJECT_COUNT + 4} articles, best first, mixing these angles throughout the list, two or three of each:
+- "Start here": the article that opens the subject up
+- "People": a person whose life runs through it
+- "Moments": an event or turning point
+- "Ideas": a concept, debate or unsolved question in it
+- "Sideways": an unexpected neighbour from another field, really connected to the subject
+Vary place, period and mood. Prefer substantial, well written articles over stubs, lists and disambiguation pages. Use exact article titles.
+"reason": one sentence of at most 18 words to the reader on what will hold them.
+
+Answer with JSON only, no prose, no code fence:
+{"recommendations":[{"title":"...","reason":"...","thread":"one of the five angle names","overlap":0}]}
+        """.trim()
+    }
+
     /** The next page for the current picture of the reader, appended to the saved set. */
     suspend fun loadMore(count: Int = PAGE): RecommendationSet = mutex.withLock {
         try {
@@ -172,12 +248,13 @@ class Recommender(
         onProgress: (List<Recommendation>, List<InterestThread>) -> Unit,
     ): Triple<JSONObject, List<InterestThread>, List<Recommendation>> {
         val skip = HashSet((ctx.articles.map { it.title } + shownItems.map { it.title }).map(::norm) + ctx.feedback.retired)
-        val builder = PageBuilder<Recommendation>(count, discoveryCount(ctx, count))
+        val seats = LanePlan.seats(count, ctx.events) { t -> (ctx.engaged[t] ?: 0) >= HIT_MS }
+        val builder = PageBuilder<Recommendation>(count, seats)
         val threads = ArrayList<InterestThread>(known?.threads.orEmpty())
         fun weights() = threads.associate { it.name.trim().lowercase() to it.weight.toDouble() }
         builder.threadWeights = weights()
         var fromModel = 0
-        val prompt = buildPrompt(ctx, known, shownItems.map { it.displayTitle }, count)
+        val prompt = buildPrompt(ctx, known, shownItems.map { it.displayTitle }, count, seats)
         val reply = ask(prompt, thinking = known == null) { array, obj ->
             if (array == "threads") {
                 if (known == null) parseThread(obj)?.let { threads += it; builder.threadWeights = weights() }
@@ -185,17 +262,25 @@ class Recommender(
             }
             val p = parsePick(obj) ?: return@ask
             fromModel++
-            if (p.overlap >= 2 || p.reason.isBlank() || p.title.startsWith("List of") || !skip.add(norm(p.title))) return@ask
-            // The summary resolves redirects, so a read article under another name is caught here.
-            val s = wiki.summary(ctx.lang, p.title) ?: return@ask
-            if (norm(s.title) != norm(p.title) && !skip.add(norm(s.title))) return@ask
-            val rec = Recommendation(s.lang, s.title, s.displayTitle, s.description, s.thumbnailUrl, p.reason, p.discovery, p.thread)
-            if (builder.offer(rec, RankedPick(rec.title, rec.thread, rec.discovery))) onProgress(builder.page, threads.toList())
+            val rec = verified(ctx.lang, p, skip) ?: return@ask
+            if (builder.offer(rec, RankedPick(rec.title, rec.thread, p.lane, p.dark, p.subject))) onProgress(builder.page, threads.toList())
         }
         val finalThreads = if (known == null) parseThreads(reply).ifEmpty { threads } else threads
         val page = builder.finish()
         Log.i(TAG, "picks: $fromModel from the model, ${page.size} on the page")
         return Triple(reply, finalThreads, page)
+    }
+
+    /** The pick as a real, unread article, or null. Adds its title to [skip]. */
+    private suspend fun verified(lang: String, p: Pick, skip: MutableSet<String>): Recommendation? {
+        if (p.overlap >= 2 || p.reason.isBlank() || p.title.startsWith("List of") || !skip.add(norm(p.title))) return null
+        // The summary resolves redirects, so a read article under another name is caught here.
+        val s = wiki.summary(lang, p.title) ?: return null
+        if (norm(s.title) != norm(p.title) && !skip.add(norm(s.title))) return null
+        return Recommendation(
+            s.lang, s.title, s.displayTitle, s.description, s.thumbnailUrl, p.reason,
+            discovery = p.lane != Lane.DEEPEN, thread = p.thread, lane = p.lane.key,
+        )
     }
 
     /** Everything known about the reader at this moment. */
@@ -207,16 +292,25 @@ class Recommender(
         val signals: List<ArticleSignal>,
         val feedback: PickFeedback,
         val lang: String,
-    )
+        val balance: TopicBalance.Plan,
+        val ratings: Map<String, String>,
+    ) {
+        /** Reading time by normalized title. */
+        val engaged = articles.associate { Feedback.normTitle(it.title) to it.totalEngagedMs }
+    }
 
     private suspend fun context(): ReaderContext {
         if (!hasKey) error("No OpenRouter key in this build.")
         val articles = readingRepo.allArticles().ifEmpty { error("Read a few articles first.") }
+        // New articles need their subject before they can count for one.
+        withTimeoutOrNull(8_000) { runCatching { topicFetcher.fetchMissing(); topicFetcher.fetchMissingClasses() } }
         val sessions = readingRepo.allSessions()
         val events = eventLog.all()
         val now = System.currentTimeMillis()
         val topics = TopicResolver(events)
-        val signals = InterestModel.signals(articles, sessions, now) { a ->
+        val ratings = events.filter { it.type == EventType.READ_RATING && it.articleId != null && it.text != "skipped" }
+            .associate { it.articleId!! to it.text.orEmpty() }
+        val signals = InterestModel.signals(articles, sessions, now, ratings = ratings) { a ->
             Labels(
                 subject = topics.subjectOf(a).label,
                 field = topics.fieldOf(a).takeIf { it != TopicResolver.NOT_LABELLED && it != "General" },
@@ -224,7 +318,10 @@ class Recommender(
             )
         }
         val lang = articles.groupingBy { it.lang }.eachCount().maxByOrNull { it.value }?.key ?: "en"
-        return ReaderContext(now, articles, sessions, events, signals, Feedback.of(events, articles), lang)
+        val wikiTopics = events.filter { it.type == EventType.WIKI_TOPICS && it.articleId != null }
+            .associate { it.articleId!!.replace('_', ' ') to TopicBalance.mainTopic(decodeWikiTopics(it.text)) }
+        val balance = TopicBalance.plan(signals, { wikiTopics[it.article.id.replace('_', ' ')] }, Random(now))
+        return ReaderContext(now, articles, sessions, events, signals, Feedback.of(events, articles), lang, balance, ratings)
     }
 
     private suspend fun save(set: RecommendationSet): RecommendationSet {
@@ -267,13 +364,24 @@ class Recommender(
             .shuffled(Random(ctx.now))
     }
 
-    private fun discoveryCount(ctx: ReaderContext, count: Int) = (count * ctx.feedback.discoveryShare).roundToInt()
+    /** Good, well-known articles for the quiet and the untouched topics, by topic. */
+    private suspend fun topicPool(topics: List<String>, perTopic: Int, skip: Set<String>, random: Random): String = coroutineScope {
+        val gate = Semaphore(3) // Wikipedia refuses many searches at once
+        topics.map { t ->
+            val offset = random.nextInt(120)
+            async { t to gate.withPermit { wiki.notable(t, perTopic, offset) } }
+        }.awaitAll().joinToString("\n") { (t, list) ->
+            "$t: " + list.filter { norm(it.title) !in skip }
+                .joinToString("; ") { it.title + (it.description?.let { d -> " ($d)" } ?: "") }.ifBlank { "(use your own knowledge)" }
+        }.ifBlank { "(none)" }
+    }
 
     private suspend fun buildPrompt(
         ctx: ReaderContext,
         known: RecommendationSet?,
         shown: List<String>,
         count: Int,
+        seats: Map<Lane, Int>,
     ): String {
         val zone = ZoneId.systemDefault()
         val day = DateTimeFormatter.ofPattern("yyyy-MM-dd").withZone(zone)
@@ -297,6 +405,7 @@ class Recommender(
             "${a.displayTitle} | ${m(s.totalMs)} min | read ${(100 * s.share).roundToInt().coerceAtMost(999)}%" +
                 // Only what carries information: most articles were read on one day, long ago.
                 (if (s.days > 1) " | ${s.days} days" else "") +
+                when (ctx.ratings[a.id]) { "worth" -> " | SAID: worth it"; "not" -> " | SAID: not worth it"; else -> "" } +
                 (if (s.ms30 > 0) " | 30d ${m(s.ms30)}" else "") + (if (s.ms7 > 0) " | 7d ${m(s.ms7)}" else "") +
                 " | " + (if (d(a.firstReadAt) == d(a.lastReadAt)) d(a.lastReadAt) else "${d(a.firstReadAt)} to ${d(a.lastReadAt)}") +
                 " | $cat"
@@ -305,6 +414,9 @@ class Recommender(
 
         val fb = ctx.feedback
         val feedback = buildString {
+            if (fb.liked.isNotEmpty()) appendLine("Asked for more like these: " + fb.liked.takeLast(40).joinToString(", "))
+            if (fb.saved.isNotEmpty()) appendLine("Saved to read later: " + fb.saved.take(40).joinToString(", "))
+            if (fb.disliked.isNotEmpty()) appendLine("Said NOT FOR ME, avoid these and their kind: " + fb.disliked.takeLast(40).joinToString(", "))
             if (fb.hits.isNotEmpty()) appendLine("Suggested earlier, opened and really read: " +
                 fb.hits.joinToString(", ") { "${it.first} (${m(it.second)} min)" })
             if (fb.dropped.isNotEmpty()) appendLine("Suggested earlier, opened and left quickly: " +
@@ -318,8 +430,11 @@ class Recommender(
             "C${i + 1}. ${c.title}" + (c.description?.let { " - $it" } ?: "") + " [${c.source}]"
         }.joinToString("\n")
 
-        val discovery = discoveryCount(ctx, count)
-        val ask = count + 6
+        val random = Random(ctx.now)
+        val quiet = topicPool(ctx.balance.quiet, 5, skip, random)
+        val untouched = topicPool(ctx.balance.untouched, 6, skip, random)
+        val ask = count + 10
+        fun n(lane: Lane) = seats[lane] ?: 0
         val step1 = if (known == null) """
             STEP 1 - STEP BACK. Before suggesting anything, look at the whole history at once, months first, articles second.
             Find the reader's separate interest THREADS: 4 to 7 lasting interests, each defined by what it is really
@@ -364,29 +479,40 @@ $shownBlock
 == CANDIDATES found by text similarity to their strongest reads and from links they looked at (random order) ==
 $candidates
 
+== QUIET TOPICS: really read before, little lately. With well-known, well written articles on each ==
+$quiet
+
+== UNTOUCHED TOPICS, drawn at random. With well-known, well written articles on each ==
+$untouched
+
 ${step1.trimIndent()}
 
 STEP 2 - SUGGESTIONS. Return $ask English Wikipedia articles the reader has NOT read, best first.
-- About $discovery of the first $count must be DISCOVERY picks: a subject, era or place that does not appear in the history,
-  chosen because it fits one of the threads (the same kind of story or question in new territory). No two from the same subject.
-  Discovery picks come from your own knowledge, not from the candidate list.
-- The others deepen the threads, spread in proportion to the thread weights, leaning towards rising threads. Use the
-  candidate list where a candidate is genuinely good, and your own knowledge where you know something better.
-  Most candidates are mediocre; choose few and well.
+- Every suggestion has a "lane". Seats on the page, so give at least this many of each plus two spare, and mix the lanes throughout the list:
+  * "deepen" (${n(Lane.DEEPEN)}): deepens a thread, spread in proportion to the thread weights. Use the candidate list where a
+    candidate is genuinely good, and your own knowledge where you know something better. Most candidates are mediocre.
+  * "bridge" (${n(Lane.BRIDGE)}): a subject, era or place absent from the history that has the same kind of story or question as a thread.
+  * "balance" (${n(Lane.BALANCE)}): from the QUIET TOPICS. Not a dark angle on them: a composer, a proof, an organism, a game, an idea.
+  * "wild" (${n(Lane.WILD)}): from the UNTOUCHED TOPICS, each from a different one. It must NOT resemble any thread. "thread" is "".
+    The only test is whether a curious person would be glad to have read it.
+- DARK: set "dark" true when the main matter is death, war, crime, disaster, cults, abuse or persecution. Judge honestly, also
+  for famous stories. At most ${(count * MAX_DARK_SHARE).toInt()} of the $ask may be dark; the rest are thrown away, so more of them only shortens the list.
+- "subject": exactly one of: ${Topic.entries.filter { it != Topic.People }.joinToString(", ") { it.label }}. At most ${(count * MAX_SUBJECT_SHARE).toInt()} from any one subject.
+- Vary mood, place and period from one suggestion to the next.
 - OVERLAP: for each pick, judge how much of it the reader has in effect already read in their properly read articles:
   0 = new material, 1 = some shared background, 2 = mostly the same story retold (the organisation behind an event they
   read for an hour, the battle inside a siege they read, a biography whose substance was the article they read).
   Do not return picks with overlap 2.
 - Prefer substantial, well written articles over stubs, lists and disambiguation pages.
 - Use the exact English Wikipedia article title.
-- "thread": the exact name of the thread it serves. "reason": one sentence of at most 18 words to the reader; for a
-  discovery pick name what in it will hold them, not a subject they read.
+- "thread": the exact name of the thread it serves. "reason": one sentence of at most 18 words to the reader; outside the
+  "deepen" lane name what in it will hold them, not a subject they read.
 
 Answer with JSON only, no prose, no code fence, keys in exactly this order (threads first, recommendations last).
 Keep each thread "note" under 15 words:
 {"threads":[{"name":"...","weight":25,"trend":"rising","note":"one line on what it is about and the evidence"}],
  "profile":"...","summary":"...",
- "recommendations":[{"title":"...","reason":"...","thread":"...","discovery":false,"overlap":0}]}
+ "recommendations":[{"title":"...","reason":"...","thread":"...","lane":"deepen","subject":"...","dark":false,"overlap":0}]}
         """.trim()
     }
 
@@ -462,12 +588,18 @@ Keep each thread "note" under 15 words:
         }
     }
 
-    private data class Pick(val title: String, val reason: String, val discovery: Boolean, val thread: String, val overlap: Int)
+    private data class Pick(
+        val title: String, val reason: String, val lane: Lane, val thread: String, val overlap: Int,
+        val dark: Boolean, val subject: String,
+    )
 
     private fun parsePick(o: JSONObject): Pick? {
         val t = o.optString("title").trim()
         return if (t.isEmpty()) null else
-            Pick(t, o.optString("reason").trim(), o.optBoolean("discovery"), o.optString("thread").trim(), o.optInt("overlap", 0))
+            Pick(
+                t, o.optString("reason").trim(), Lane.of(o.optString("lane")) ?: Lane.DEEPEN, o.optString("thread").trim(),
+                o.optInt("overlap", 0), o.optBoolean("dark"), o.optString("subject").trim(),
+            )
     }
 
     private fun parseThread(o: JSONObject): InterestThread? {
@@ -498,7 +630,7 @@ Keep each thread "note" under 15 words:
             s.items.forEach {
                 put(JSONObject().put("lang", it.lang).put("title", it.title).put("displayTitle", it.displayTitle)
                     .put("description", it.description).put("thumbnailUrl", it.thumbnailUrl)
-                    .put("reason", it.reason).put("discovery", it.discovery).put("thread", it.thread))
+                    .put("reason", it.reason).put("discovery", it.discovery).put("thread", it.thread).put("lane", it.lane))
             }
         })
 
@@ -513,6 +645,7 @@ Keep each thread "note" under 15 words:
                     r.getString("lang"), r.getString("title"), r.getString("displayTitle"),
                     r.optString("description").ifBlank { null }, r.optString("thumbnailUrl").ifBlank { null },
                     r.optString("reason"), r.optBoolean("discovery"), r.optString("thread"),
+                    r.optString("lane").ifBlank { if (r.optBoolean("discovery")) Lane.BRIDGE.key else Lane.DEEPEN.key },
                 )
             },
             (0 until th.length()).map { i ->
@@ -528,7 +661,10 @@ Keep each thread "note" under 15 words:
         const val MODEL = "anthropic/claude-fable-5.2"
         const val PAGE = 20
         /** Bumped when the algorithm changes, so an old cached set is replaced at once. */
-        const val VERSION = 2
+        const val VERSION = 3
+        /** How many suggestions a subject request gives, and the lane name they are logged under. */
+        const val SUBJECT_COUNT = 10
+        const val SUBJECT_LANE = "subject"
         private const val MAX_TOKENS = 12_000
         private const val SEEDS = 12
         private const val PER_SEED = 8

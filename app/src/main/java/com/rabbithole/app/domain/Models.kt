@@ -18,6 +18,9 @@ data class SearchResult(
     val thumbnailUrl: String?,
 )
 
+/** Search hits, and the spelling they are for when the query itself found almost nothing. */
+data class SearchOutcome(val items: List<SearchResult>, val correctedTo: String? = null)
+
 /** Full article payload for the reader. */
 data class ArticleContent(
     val summary: ArticleSummary,

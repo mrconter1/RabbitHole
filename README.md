@@ -1,7 +1,7 @@
 # Rabbithole
 
 A Wikipedia reader for Android that tracks what you've actually *read* (not just opened) and
-turns your exploration into a living knowledge graph. Free app, all data stays on-device.
+turns your exploration into a living knowledge graph. Free app; see the end of this file for what leaves the device.
 
 ## Status
 
@@ -42,5 +42,6 @@ app/src/main/java/com/rabbithole/app/
   ui/              theme, navigation, common widgets
 ```
 
-Data is stored only in the app's private Room database and DataStore; nothing leaves the device
-except read-only requests to Wikipedia.
+Data is stored in the app's private Room database and DataStore. Two things leave the device: read-only
+requests to Wikipedia, and, when an OpenRouter key is built in, the reading history sent with each
+request for suggestions.

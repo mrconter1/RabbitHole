@@ -1,5 +1,6 @@
 package com.rabbithole.app.data.recs
 
+import com.rabbithole.app.data.ReadingList
 import com.rabbithole.app.data.local.ArticleEntity
 import com.rabbithole.app.data.local.EventEntity
 import com.rabbithole.app.data.local.EventType
@@ -88,6 +89,8 @@ object InterestModel {
         sessions: List<ReadingSessionEntity>,
         now: Long,
         zone: ZoneId = ZoneId.systemDefault(),
+        /** What the reader said afterwards: article id to worth, so-so or not. */
+        ratings: Map<String, String> = emptyMap(),
         labels: (ArticleEntity) -> Labels,
     ): List<ArticleSignal> {
         val byArticle = sessions.groupBy { it.articleId }
@@ -98,7 +101,8 @@ object InterestModel {
             val share = if (a.estimatedReadMs > 0) a.totalEngagedMs.toDouble() / a.estimatedReadMs else 0.0
             val days = own.map { day(it.startedAt, zone) }.distinct().size.coerceAtLeast(1)
             val bounced = a.totalEngagedMs < BOUNCE_MS && share < BOUNCE_SHARE
-            val completion = 0.5 + min(share, 1.0)
+            val said = when (ratings[a.id]) { "worth" -> 1.4; "not" -> 0.3; else -> 1.0 }
+            val completion = (0.5 + min(share, 1.0)) * said
             val revisit = 1.0 + 0.25 * ln(days.toDouble())
             val fadedMin = own.sumOf { s ->
                 val ageDays = (now - s.endedAt).coerceAtLeast(0) / DAY_MS.toDouble()
@@ -173,10 +177,12 @@ object InterestModel {
         val recent = signals.filter { it.recentScore > 0.05 }.sortedByDescending { it.recentScore }
         val out = ArrayList<ArticleSignal>()
         val perArea = HashMap<String, Int>()
+        val perSubject = HashMap<String, Int>()
         fun offer(s: ArticleSignal?) {
             if (s == null || out.size >= count || out.any { it.article.id == s.article.id }) return
             val key = s.labels.subject + "/" + s.labels.field
-            if ((perArea[key] ?: 0) >= 2) return
+            if ((perArea[key] ?: 0) >= 2 || (perSubject[s.labels.subject] ?: 0) >= 3) return
+            perSubject[s.labels.subject] = (perSubject[s.labels.subject] ?: 0) + 1
             perArea[key] = (perArea[key] ?: 0) + 1
             out += s
         }
@@ -199,16 +205,15 @@ data class PickFeedback(
     val dropped: List<Pair<String, Long>>,
     /** Seen but not opened yet: title to number of different days seen. */
     val seenNotOpened: Map<String, Int>,
-    /** Seen on [RETIRE_AFTER_SEEN_DAYS] or more days and never opened: never suggest again. */
+    /** Never suggest again: seen on [RETIRE_AFTER_SEEN_DAYS] or more days and not opened, refused, or already saved. */
     val retired: Set<String>,
-    /** Share of the next page that should be discovery picks, learned from hits. */
-    val discoveryShare: Double,
-) {
-    companion object {
-        val NONE = PickFeedback(emptyList(), emptyList(), emptyMap(), emptySet(), DEFAULT_DISCOVERY)
-        const val DEFAULT_DISCOVERY = 0.5
-    }
-}
+    /** "More like this". */
+    val liked: List<String> = emptyList(),
+    /** "Not for me". */
+    val disliked: List<String> = emptyList(),
+    /** Put on the reading list. */
+    val saved: List<String> = emptyList(),
+)
 
 object Feedback {
 
@@ -231,81 +236,104 @@ object Feedback {
             .map { normTitle(titleOf(it.articleId!!)) }.distinct()
         val outcomes = openedViaPicks.mapNotNull { read[it] }.map { it.displayTitle to it.totalEngagedMs }
 
-        // Two arms, discovery and deepening; a hit is a seen suggestion later read for real.
-        // Beta(1,1) prior, posterior means compared; too little data keeps the default.
-        val arms = seen.groupBy { normTitle(titleOf(it.articleId!!)) }.mapValues { it.value.last().text == "discovery" }
-        fun rate(discovery: Boolean): Pair<Double, Int> {
-            val titles = arms.filterValues { it == discovery }.keys
-            val hits = titles.count { (read[it]?.totalEngagedMs ?: 0) >= HIT_MS }
-            return (hits + 1.0) / (titles.size + 2.0) to titles.size
-        }
-        val (rd, nd) = rate(true)
-        val (rk, nk) = rate(false)
-        val share = if (nd < 8 || nk < 8) PickFeedback.DEFAULT_DISCOVERY else (rd / (rd + rk)).coerceIn(0.35, 0.65)
+        // The latest tap on each suggestion counts.
+        val taps = events.filter { it.type == EventType.PICK_FEEDBACK && it.articleId != null }
+            .associate { titleOf(it.articleId!!).replace('_', ' ') to it.text }
+        val liked = taps.filterValues { it == "more" }.keys.toList()
+        val disliked = taps.filterValues { it == "less" }.keys.toList()
+        val saved = ReadingList.current(events).map { it.wikiTitle }
 
         val notOpened = seenDays.filterKeys { it !in read }
         return PickFeedback(
             hits = outcomes.filter { it.second >= HIT_MS }.sortedByDescending { it.second },
             dropped = outcomes.filter { it.second < HIT_MS },
             seenNotOpened = notOpened.mapKeys { display[it.key] ?: it.key },
-            retired = notOpened.filterValues { it >= RETIRE_AFTER_SEEN_DAYS }.keys,
-            discoveryShare = share,
+            retired = notOpened.filterValues { it >= RETIRE_AFTER_SEEN_DAYS }.keys + (disliked + saved).map(::normTitle),
+            liked = liked, disliked = disliked, saved = saved,
         )
     }
 }
 
 /** A verified suggestion on its way through selection. */
-data class RankedPick(val title: String, val thread: String, val discovery: Boolean)
+data class RankedPick(
+    val title: String,
+    val thread: String,
+    val lane: Lane,
+    /** About death, war, crime, disaster or abuse. */
+    val dark: Boolean = false,
+    val subject: String = "",
+)
 
 /**
  * Makes the final page from the model's ranking, one pick at a time so the page can
- * grow on screen while the answer is still arriving: [discoveryCount] discovery picks,
- * the rest spread over interest threads in proportion to their weight (plus one, so a
- * small thread still gets a seat and a big one cannot take the page). What the caps
- * turn away is kept and fills the page at the end if it came out short.
+ * grow on screen while the answer is still arriving. Each lane has its [seats]; the
+ * deepening ones are spread over interest threads in proportion to their weight (plus
+ * one, so a small thread still gets a seat). Dark subjects and any single subject are
+ * capped here, not just asked for. A short page is filled from what the lane seats turned
+ * away; what the caps turned away only when the page would otherwise be half empty.
  */
-class PageBuilder<T>(private val count: Int, private val discoveryCount: Int) {
+class PageBuilder<T>(private val count: Int, private val seats: Map<Lane, Int>) {
     /** Thread name (trimmed, lower case) to weight; may be set after the first offers. */
     var threadWeights: Map<String, Double> = emptyMap()
     private val taken = ArrayList<T>()
-    private val skipped = ArrayList<T>()
+    private val skipped = ArrayList<Pair<T, RankedPick>>()
+    private val perLane = HashMap<Lane, Int>()
     private val perThread = HashMap<String, Int>()
-    private var disc = 0
-    private var deep = 0
+    private val perSubject = HashMap<String, Int>()
+    private var dark = 0
+    private val maxDark = (count * MAX_DARK_SHARE).toInt()
+    private val maxSubject = ceil(count * MAX_SUBJECT_SHARE).toInt().coerceAtLeast(2)
 
-    private fun cap(thread: String): Int {
-        val deepenCount = (count - discoveryCount).coerceAtLeast(0)
+    private fun threadCap(thread: String): Int {
         val sum = threadWeights.values.sum().takeIf { it > 0 } ?: 1.0
         val w = threadWeights[thread] ?: return 2
-        return ceil(w / sum * deepenCount).toInt() + 1
+        return ceil(w / sum * (seats[Lane.DEEPEN] ?: 0)).toInt() + 1
     }
 
     /** True when the pick takes a seat on the page now. */
     fun offer(item: T, pick: RankedPick): Boolean {
-        val deepenCount = (count - discoveryCount).coerceAtLeast(0)
-        val t = pick.thread.trim().lowercase()
-        val ok = if (pick.discovery) disc < discoveryCount else deep < deepenCount && (perThread[t] ?: 0) < cap(t)
-        if (!ok) { skipped += item; return false }
-        if (pick.discovery) disc++ else { deep++; perThread[t] = (perThread[t] ?: 0) + 1 }
+        val thread = pick.thread.trim().lowercase()
+        val subject = pick.subject.trim().lowercase()
+        val ok = (perLane[pick.lane] ?: 0) < (seats[pick.lane] ?: 0) &&
+            (pick.lane != Lane.DEEPEN || (perThread[thread] ?: 0) < threadCap(thread)) &&
+            (!pick.dark || dark < maxDark) &&
+            (subject.isEmpty() || (perSubject[subject] ?: 0) < maxSubject)
+        if (!ok) { skipped += item to pick; return false }
+        perLane[pick.lane] = (perLane[pick.lane] ?: 0) + 1
+        if (pick.lane == Lane.DEEPEN) perThread[thread] = (perThread[thread] ?: 0) + 1
+        if (subject.isNotEmpty()) perSubject[subject] = (perSubject[subject] ?: 0) + 1
+        if (pick.dark) dark++
         taken += item
         return true
     }
 
     val page: List<T> get() = taken.toList()
 
-    /** The page, filled from what was turned away, in rank order, if it is short. */
-    fun finish(): List<T> = (taken + skipped.take((count - taken.size).coerceAtLeast(0))).take(count)
+    fun finish(): List<T> {
+        val out = ArrayList(taken)
+        val rest = ArrayList<T>()
+        for ((item, pick) in skipped) {
+            val subject = pick.subject.trim().lowercase()
+            val fits = !pick.dark && (subject.isEmpty() || (perSubject[subject] ?: 0) < maxSubject)
+            if (fits && out.size < count) {
+                out += item
+                perSubject[subject] = (perSubject[subject] ?: 0) + 1
+            } else rest += item
+        }
+        out += rest.take((count / 2 - out.size).coerceAtLeast(0))
+        return out
+    }
 }
 
 object Selection {
     fun <T> page(
         ranked: List<T>,
         count: Int,
-        discoveryCount: Int,
+        seats: Map<Lane, Int>,
         threadWeights: Map<String, Double>,
         key: (T) -> RankedPick,
     ): List<T> {
-        val builder = PageBuilder<T>(count, discoveryCount).also { it.threadWeights = threadWeights }
+        val builder = PageBuilder<T>(count, seats).also { it.threadWeights = threadWeights }
         ranked.forEach { builder.offer(it, key(it)) }
         return builder.finish()
     }

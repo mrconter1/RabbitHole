@@ -37,7 +37,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.rabbithole.app.data.local.EventType
 import com.rabbithole.app.di.rememberContainer
+import com.rabbithole.app.domain.SearchOutcome
 import com.rabbithole.app.domain.SearchResult
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import kotlinx.coroutines.delay
 
 /**
@@ -46,12 +50,14 @@ import kotlinx.coroutines.delay
 @Composable
 fun SearchOverlay(
     lang: String,
-    onSearch: suspend (String) -> List<SearchResult>,
+    onSearch: suspend (String) -> SearchOutcome,
     onPick: (title: String) -> Unit,
     onClose: () -> Unit,
 ) {
     var query by remember { mutableStateOf("") }
     var results by remember { mutableStateOf<List<SearchResult>>(emptyList()) }
+    var correctedTo by remember { mutableStateOf<String?>(null) }
+    var searched by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(false) }
     val focus = remember { FocusRequester() }
     val eventLog = rememberContainer().eventLog
@@ -60,12 +66,15 @@ fun SearchOverlay(
 
     LaunchedEffect(query) {
         if (query.isBlank()) {
-            results = emptyList(); loading = false
+            results = emptyList(); loading = false; correctedTo = null; searched = false
             return@LaunchedEffect
         }
         loading = true
         delay(280) // debounce
-        results = onSearch(query)
+        val found = onSearch(query)
+        results = found.items
+        correctedTo = found.correctedTo
+        searched = true
         eventLog.log(EventType.SEARCH_QUERY, text = query, value = results.size.toDouble())
         loading = false
     }
@@ -95,6 +104,17 @@ fun SearchOverlay(
             if (loading) {
                 LinearProgressIndicator(
                     Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)
+                )
+            }
+            val note = correctedTo?.let { "Showing results for $it" }
+                ?: if (searched && !loading && results.isEmpty()) "Nothing found." else null
+            if (note != null) {
+                Text(
+                    note,
+                    style = MaterialTheme.typography.bodyLarge,
+                    modifier = Modifier
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                        .semantics { liveRegion = LiveRegionMode.Polite },
                 )
             }
             LazyColumn(Modifier.fillMaxSize()) {
